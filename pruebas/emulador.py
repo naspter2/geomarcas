@@ -234,7 +234,13 @@ def detail(name):
 
 
 def goto(coords):
-    tap('43.7384,7.4246') if find('43.7384,7.4246', wait=8) else tap('Lugar, punto o coord'); sh('input keyevent 123'); [sh('input keyevent 67') for _ in range(24)]; sh(f"input text '{coords}'"); sh('input keyevent 66'); time.sleep(5)
+    # El campo tiene la pista o la última búsqueda; se espera porque uiautomator puede devolver la pantalla anterior.
+    for _ in range(20):
+        box = next((n for n in nodes() if re.match(r'Lugar, punto|-?\d+\.\d+,-?\d', n.get('text') or '')), None)
+        if box is not None: break
+        time.sleep(1)
+    else: need('Lugar, punto o coord')
+    x, y = center(box); sh(f'input tap {x} {y}'); time.sleep(1.2); sh('input keyevent 123'); [sh('input keyevent 67') for _ in range(24)]; sh(f"input text '{coords}'"); sh('input keyevent 66'); time.sleep(5)
 
 
 print('Satélite con señal:', detail('26-satelite-con-senal'))
