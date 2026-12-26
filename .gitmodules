@@ -1,0 +1,3 @@
+[submodule "mapsforge"]
+	path = mapsforge
+	url = https://github.com/mapsforge/mapsforge

@@ -22,13 +22,16 @@ android {
     buildTypes {
         release { signingConfig = signingConfigs.findByName("fija") ?: signingConfigs["debug"] }
     }
+    // Mapsforge 0.31.0 (LGPL v3) dibuja los mapas de calles descargados. Se compila desde su código, en la carpeta mapsforge, porque no hay paquete publicado de esta versión.
+    sourceSets["main"].apply {
+        for (m in listOf("core", "map", "map-reader", "themes", "map-android")) java.srcDir("../mapsforge/mapsforge-$m/src/main/java")
+        resources.srcDir("../mapsforge/mapsforge-themes/src/main/resources")
+    }
     compileOptions { sourceCompatibility = JavaVersion.VERSION_17; targetCompatibility = JavaVersion.VERSION_17 }
     kotlinOptions { jvmTarget = "17" }
 }
 
 dependencies {
-    // Dibuja los mapas de calles descargados (Mapsforge, LGPL v3)
-    for (m in listOf("core", "map", "map-reader", "themes", "map-android")) implementation("com.github.mapsforge.mapsforge:mapsforge-$m:0.31.0@jar")
     implementation("com.caverock:androidsvg:1.4")
     testImplementation("junit:junit:4.13.2")
     testImplementation("org.json:json:20240303")
