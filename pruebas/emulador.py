@@ -263,5 +263,19 @@ sh('cmd uimode night yes'); time.sleep(4); shot('23-oscuro')
 sh(f'am force-stop {PKG}'); sh(f'am start -W -n {PKG}/.MainActivity'); need('Tomar punto GPS preciso', wait=30)
 tap('Lista de puntos'); need('Lote'); need('Ruta 20'); shot('24-lista-oscuro')
 tap('Poste 14', exact=True); tap('Editar', exact=True); scroll('Transformador, Pararrayos'); shot('25-campos')
+
+# Foto con la cámara del emulador: el MT y el punto quedan escritos en ella
+scroll('Tomar foto'); tap('Tomar foto'); need('Qué MT estás'); write('Ej.: 12345', '5588'); shot('32-pide-mt'); tap('Continuar', exact=True); time.sleep(6)
+for _ in range(6):  # avisos de la primera vez
+    b = next((n for n in nodes() if (n.get('text') or '').lower() in ('next', 'siguiente', 'while using the app', 'ok', 'got it', 'continue')), None)
+    if b is None: break
+    x, y = center(b); sh(f'input tap {x} {y}'); time.sleep(2)
+shot('33-camara'); sh('input keyevent 27'); time.sleep(5); shot('34-camara-tomada')
+b = find('Done', wait=6) or find('Listo', wait=1)
+if b is None: print('SIN PROBAR: la cámara del emulador no entregó la foto')
+else:
+    x, y = center(b); sh(f'input tap {x} {y}'); need('Tomar foto', wait=20); time.sleep(3); shot('35-con-foto'); tap('Guardar', exact=True); time.sleep(5); shot('36-guardada')
+    jpg = subprocess.run(['adb', 'shell', '-T', 'run-as', PKG, 'sh'], input=b'cat files/photos/camara-*\n', capture_output=True, timeout=120).stdout
+    open('capturas/37-foto-con-sello.jpg', 'wb').write(jpg); print('Foto con sello:', len(jpg), 'bytes')
 crash()
 print('OK: recorrido completo')

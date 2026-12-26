@@ -97,9 +97,9 @@ class EditActivity : Activity() {
         if (item.type == Type.POINT) form.addView(fieldBox)
         form.addView(labeled("Fotos", column(
             HorizontalScrollView(this).apply { addView(photoRow) },
-            row(button("Tomar foto", R.drawable.ic_camara) { takePhoto() }.apply { layoutParams = lp(0, WRAP, 1f, r = 8) },
+            row(button("Tomar foto", R.drawable.ic_camara) { askMt() }.apply { layoutParams = lp(0, WRAP, 1f, r = 8) },
                 button("De la galería", R.drawable.ic_galeria) { pickPhoto() }.apply { layoutParams = lp(0, WRAP, 1f) })
-        ), "Las fotos quedan en este celular y salen en el KMZ. Al Google Sheet no suben."))
+        ), "Las que tomes aquí llevan escrito el MT y el punto GPS. Quedan en este celular y salen en el KMZ; al Google Sheet no suben."))
         form.setPadding(dp(16), 0, dp(16), dp(24))
 
         val what = item.type.label.lowercase()
@@ -255,6 +255,17 @@ class EditActivity : Activity() {
         }, lp(84, 84, r = 8, b = 8))
     }
 
+    /** El MT va escrito en la foto: si la carpeta no lo tiene, se pide antes de abrir la cámara. */
+    private fun askMt() {
+        val f = cleanFolder(folder.text.toString())
+        if (Store.mtOf(f).isNotBlank()) return takePhoto()
+        val mt = input("Ej.: 12345")
+        AlertDialog.Builder(this).setTitle("¿Qué MT estás trabajando?").setMessage("Sale escrito en las fotos y en el nombre del archivo. Queda guardado para ${if (f.isEmpty()) "este recorrido" else "«$f»"}.")
+            .setView(column(mt).apply { setPadding(dp(20), dp(8), dp(20), 0) })
+            .setNegativeButton("Seguir sin MT") { _, _ -> takePhoto() }
+            .setPositiveButton("Continuar") { _, _ -> mt.text.toString().let { if (it.isNotBlank()) Store.setMt(f, it) }; takePhoto() }.show()
+    }
+
     private fun takePhoto() {
         cameraFile = "tomada-" + UUID.randomUUID() + ".jpg"
         val uri = shareUri(File(exportDir(this), cameraFile!!))
@@ -273,7 +284,7 @@ class EditActivity : Activity() {
         val shot = cameraFile?.takeIf { req == REQ_CAMERA }?.let { File(exportDir(this), it) }
         val uri: Uri = shot?.let(::shareUri) ?: data?.data ?: return
         thread {
-            val name = importPhoto(this, uri)
+            val name = importPhoto(this, uri, if (shot != null) CAMERA_PHOTO else "")
             shot?.delete()
             runOnUiThread { if (name == null) toast("No se pudo leer la foto") else { item = item.copy(photos = item.photos + name); drawPhotos() } }
         }
@@ -290,6 +301,10 @@ class EditActivity : Activity() {
         // El transformador no se hereda: el siguiente poste saldría marcado con uno que no tiene.
         if (done.type == Type.POINT) Store.lastIcon = if (done.icon == "poste-transformador") poleIcon else done.icon
         (original?.photos.orEmpty() - done.photos).forEach { File(photosDir(this), it).delete() }
+        // Al guardar y no al tomarla: ahí ya se sabe el nombre y la carpeta definitivos.
+        val fresh = (done.photos - original?.photos.orEmpty()).filter { it.startsWith(CAMERA_PHOTO) }.map { File(photosDir(this), it) }
+        val lines = stampLines(done, Store.mtOf(done.folder))
+        if (fresh.isNotEmpty()) thread { fresh.forEach { stamp(it, lines) } }
         Sync.schedule(this)
         setResult(RESULT_OK, Intent().putExtra("id", done.id))
         finish()

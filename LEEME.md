@@ -33,7 +33,7 @@ En **Ajustes > Configurar otro celular > Compartir** se manda un mensaje por Wha
 - Para borrar un punto desde la hoja, escribe `ELIMINADO` en `estado`. Si borras la fila, los celulares lo conservan.
 - La hoja **Historial** guarda cada cambio. Para recuperar uno, párate en su fila y usa el menú **GeoMarcas > Restaurar**.
 - Puedes agregar columnas y cambiarlas de orden. No cambies los nombres de las que crea la app.
-- Las fotos no suben a la hoja: salen en el KMZ.
+- Las fotos no suben a la hoja: salen en el KMZ. Las tomadas desde la app llevan escrito el MT de la carpeta y el punto GPS; las de la galería no.
 
 ## Revisar una HT en vivo
 1. El inspector crea una carpeta para la habilitación, por ejemplo `HT 5501`, y va guardando postes, transformador y tramos ahí. La app recuerda la última carpeta.

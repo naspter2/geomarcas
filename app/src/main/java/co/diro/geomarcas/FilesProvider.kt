@@ -6,7 +6,10 @@ import android.content.Context
 import android.database.MatrixCursor
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
+import android.graphics.Canvas
 import android.graphics.Matrix
+import android.graphics.Paint
+import android.graphics.Typeface
 import android.media.ExifInterface
 import android.net.Uri
 import android.os.ParcelFileDescriptor
@@ -57,7 +60,7 @@ class FilesProvider : ContentProvider() {
 }
 
 /** Copia una foto al almacenamiento de la app, derecha y a máximo 1600 px. Devuelve null si no es una imagen legible. */
-fun importPhoto(ctx: Context, uri: Uri): String? {
+fun importPhoto(ctx: Context, uri: Uri, prefix: String = ""): String? {
     val tmp = File(ctx.cacheDir, UUID.randomUUID().toString())
     try {
         ctx.contentResolver.openInputStream(uri)?.use { i -> tmp.outputStream().use { i.copyTo(it) } } ?: return null
@@ -65,7 +68,7 @@ fun importPhoto(ctx: Context, uri: Uri): String? {
         val degrees = when (ExifInterface(tmp.path).getAttributeInt(ExifInterface.TAG_ORIENTATION, 1)) { 3 -> 180f; 6 -> 90f; 8 -> 270f; else -> 0f }
         val scale = minOf(1f, 1600f / max(bmp.width, bmp.height))
         val out = Bitmap.createBitmap(bmp, 0, 0, bmp.width, bmp.height, Matrix().apply { postScale(scale, scale); postRotate(degrees) }, true)
-        val name = UUID.randomUUID().toString() + ".jpg"
+        val name = prefix + UUID.randomUUID() + ".jpg"
         File(photosDir(ctx), name).outputStream().use { out.compress(Bitmap.CompressFormat.JPEG, 85, it) }
         return name
     } catch (e: java.io.IOException) {
@@ -73,6 +76,22 @@ fun importPhoto(ctx: Context, uri: Uri): String? {
     } catch (e: SecurityException) {
         return null
     } finally { tmp.delete() }
+}
+
+/** Las tomadas con la cámara se reconocen por el nombre: son las que llevan sello. */
+const val CAMERA_PHOTO = "camara-"
+
+/** Escribe [lines] en una franja al pie de la foto. Si algo falla, la foto queda como estaba. */
+fun stamp(photo: File, lines: List<String>) {
+    val b = decode(photo, 1600)?.copy(Bitmap.Config.ARGB_8888, true) ?: return
+    val c = Canvas(b)
+    val p = Paint(Paint.ANTI_ALIAS_FLAG).apply { typeface = Typeface.DEFAULT_BOLD; textSize = 100f }
+    p.textSize = minOf(b.width * 0.045f, 100f * b.width * 0.94f / lines.maxOf { p.measureText(it) })
+    val row = p.textSize * 1.35f; val top = b.height - row * lines.size - p.textSize * 0.4f
+    p.color = 0xB3000000.toInt(); c.drawRect(0f, top, b.width.toFloat(), b.height.toFloat(), p)
+    p.color = -1; lines.forEachIndexed { i, s -> c.drawText(s, b.width * 0.03f, top + row * (i + 1), p) }
+    val tmp = File(photo.path + ".tmp")
+    try { tmp.outputStream().use { b.compress(Bitmap.CompressFormat.JPEG, 88, it) }; tmp.renameTo(photo) } catch (e: java.io.IOException) { tmp.delete() }
 }
 
 /** Decodifica reducida: el lado mayor queda entre [size] y el doble. */

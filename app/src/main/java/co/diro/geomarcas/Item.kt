@@ -135,9 +135,17 @@ fun cleanFolder(s: String) = s.split('/').map { it.trim() }.filter { it.isNotEmp
 fun ancestors(folder: String): List<String> = folder.split('/').let { p -> p.indices.map { p.take(it + 1).joinToString("/") } }
 /** La carpeta "" (sin carpeta) solo contiene lo que está suelto. */
 fun Item.isIn(path: String) = folder == path || path.isNotEmpty() && folder.startsWith("$path/")
+fun mtName(mt: String): String = mt.trim().let { if (it.isEmpty() || it.startsWith("MT", true)) it else "MT $it" }
+
+/** Lo que va escrito en la foto. "GPS" solo si la posición se midió; si se puso a mano, no se dice que es del GPS. */
+fun stampLines(it: Item, mt: String): List<String> = listOf(
+    listOf(mtName(mt), it.name).filter { s -> s.isNotEmpty() }.joinToString(" · "),
+    if (it.err != null) "GPS ${formatCoords(it.pts[0], 0)} · ±%.1f m".format(ES, it.err) else "Punto ${formatCoords(it.pts[0], 0)} · puesto a mano"
+)
+
 /** "HT 5501_MT 12345_Juan Poveda": identifica el archivo sin abrirlo. Solo letras, números, espacio, punto y guiones. */
 fun exportName(folder: String, mt: String, inspector: String): String =
-    listOf(folder.replace("/", " - ").ifBlank { "GeoMarcas" }, if (mt.isBlank() || mt.trim().startsWith("MT", true)) mt else "MT $mt", inspector)
+    listOf(folder.replace("/", " - ").ifBlank { "GeoMarcas" }, mtName(mt), inspector)
         .map { it.replace(Regex("[^\\p{L}\\p{N} ._-]+"), " ").replace(Regex(" +"), " ").trim(' ', '.') }.filter { it.isNotEmpty() }.joinToString("_").take(120)
 
 /** La carpeta que contiene todo: "A" si hay cosas en A y en A/B; vacía si son de varias. */
