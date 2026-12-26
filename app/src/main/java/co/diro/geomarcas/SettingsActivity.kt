@@ -153,6 +153,6 @@ class SettingsActivity : Activity() {
 
     private fun test() {
         store(); url.hideKeyboard(); status.text = "Conectando…"
-        thread { val r = Sync.run(); runOnUiThread { showStatus(); status.setTextColor(getColor(if (r.ok) R.color.good else R.color.bad)) } }
+        thread { val r = Sync.run(); runOnUiThread { showStatus(); if (!r.ok) status.text = r.message; status.setTextColor(getColor(if (r.ok) R.color.good else R.color.bad)) } }
     }
 }

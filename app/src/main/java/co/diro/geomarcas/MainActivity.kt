@@ -191,7 +191,11 @@ class MainActivity : Activity(), LocationListener {
     }
 
     private val tick = object : Runnable {
-        override fun run() { updateGpsLine(); updateRoute(); clock.postDelayed(this, 1000) }
+        override fun run() {
+            updateGpsLine(); updateRoute()
+            if (fixes.isNotEmpty() && ageSeconds() > 4) captureView?.hint?.text = "Se perdió la señal del GPS. Espera quieto o busca cielo abierto."
+            clock.postDelayed(this, 1000)
+        }
     }
 
     private fun ageSeconds() = last?.let { (SystemClock.elapsedRealtimeNanos() - it.elapsedRealtimeNanos) / 1_000_000_000 } ?: Long.MAX_VALUE

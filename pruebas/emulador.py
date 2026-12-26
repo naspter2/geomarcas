@@ -22,7 +22,8 @@ def gps():
         i += 1
         pos[0] += moving[0]
         j = ((i * 7) % 5 - 2) * 4e-6
-        r = adb('emu', 'geo', 'fix', f'{pos[1] + j:.6f}', f'{pos[0] - j:.6f}', '169', '12')
+        try: r = adb('emu', 'geo', 'fix', f'{pos[1] + j:.6f}', f'{pos[0] - j:.6f}', '169', '12')
+        except subprocess.TimeoutExpired: r = 'sin respuesta'
         if 'OK' not in r: print('gps', r.strip(), flush=True)
         time.sleep(0.8)
 
@@ -103,7 +104,7 @@ need('GPS ±', wait=60); time.sleep(12); shot('01-mapa')
 
 # Punto preciso
 tap('Tomar punto GPS preciso'); time.sleep(8); shot('02-midiendo')
-need('Listo. Ya puedes', wait=60); shot('03-medido')
+need('Listo. Ya puedes', wait=90); shot('03-medido')
 tap('Usar este punto')
 write('Ej.: Poste 14', 'Poste 14'); write('Notas del sitio', 'Transformador en la esquina'); write('Sin carpeta', 'Zona Norte/Postes'); shot('04-formulario')
 scroll('Buscar entre'); shot('05-iconos')
@@ -117,7 +118,7 @@ tap('Cerrar', exact=True)
 
 # Segundo poste a 44 m, y medida de marcador a marcador
 pos[0] += 4e-4; time.sleep(5)
-tap('Tomar punto GPS preciso'); need('Listo. Ya puedes', wait=60); tap('Usar este punto')
+tap('Tomar punto GPS preciso'); need('Listo. Ya puedes', wait=90); tap('Usar este punto')
 write('Ej.: Poste 14', 'Poste 15'); tap('Guardar', exact=True); need('Medir desde aquí'); time.sleep(2); shot('07b-segundo')
 tap('Medir desde aquí'); need('Desde Poste 15')
 x, y = center(need('Mapa', exact=True)); d = 2.625

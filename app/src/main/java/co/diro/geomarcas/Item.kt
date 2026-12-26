@@ -106,7 +106,7 @@ fun Item.columns(): LinkedHashMap<String, Any?> = linkedMapOf<String, Any?>(
     "distancia_m" to length.to(2).takeIf { type != Type.POINT },
     "area_m2" to area.to(2).takeIf { area > 0 },
     "coordenadas" to if (type == Type.LINE || type == Type.POLYGON) encodePts(simplify(pts, MAX_CELL_POINTS)) else "",
-    "color" to hex(color), "icono" to icon, "fotos" to photos.size,
+    "color" to hex(color), "icono" to icon.takeIf { type == Type.POINT }, "fotos" to photos.size,
     "creado" to formatDate(created), "modificado" to formatDate(updated), "usuario" to author,
     "estado" to if (deleted) "ELIMINADO" else "ACTIVO",
     "enlace" to "https://maps.google.com/?q=%.7f,%.7f".format(Locale.US, pts[0].lat, pts[0].lng)
