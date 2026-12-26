@@ -46,7 +46,7 @@ def find(s, wait=12, exact=False):
     while True:
         for n in nodes():
             for v in (n.get('text'), n.get('content-desc')):
-                if v and (v == s if exact else s.lower() in v.lower()): return n
+                if v and (v.lower() == s.lower() if exact else s.lower() in v.lower()): return n
         if time.time() > end: return None
         time.sleep(0.7)
 
@@ -61,8 +61,10 @@ def need(s, **k):
     return n
 
 
-def tap(s, **k):
-    x, y = center(need(s, **k)); sh(f'input tap {x} {y}'); time.sleep(1.2)
+def tap(s, last=False, **k):
+    n = need(s, **k)
+    if last: n = [m for m in nodes() if (m.get('text') or '').lower() == s.lower()][-1]
+    x, y = center(n); sh(f'input tap {x} {y}'); time.sleep(1.2)
 
 
 def write(hint, text):
@@ -133,8 +135,8 @@ tap('Detener ruta'); need('Guardar línea'); shot('14-guardar-ruta'); tap('Guard
 # Lista, lote, exportar
 tap('Lista de puntos'); need('Zona Norte'); shot('16-lista')
 x, y = center(need('Poste 14')); sh(f'input swipe {x} {y} {x} {y} 900'); time.sleep(1.5); need('Copiar a otra carpeta'); shot('17-lote')
-tap('Copiar a otra carpeta'); write('Carpeta. Con /', 'Copia'); tap('Copiar', exact=True); need('Copia  ·  1')
-tap('Ordenar y más opciones'); tap('Buscar duplicados'); shot('18-duplicados'); tap('Buscar', exact=True); need('1 elegidos'); shot('19-duplicado-elegido')
+tap('Copiar a otra carpeta'); write('Carpeta. Con /', 'Copia'); tap('Copiar', exact=True); need('Copia  ·  1'); shot('17b-copiado')
+tap('Ordenar y más opciones'); tap('Buscar duplicados'); shot('18-duplicados'); tap('Buscar', exact=True); need('1 elegidos', exact=True); shot('19-duplicado-elegido')
 tap('Borrar elegidos'); tap('Borrar 1'); time.sleep(1)
 if sum(n.get('text') == 'Poste 14' for n in nodes()) != 1: raise SystemExit('Debía quedar un solo Poste 14')
 for kind, ext in (('KMZ con fotos', 'kmz'), ('KML (Google', 'kml'), ('CSV para Excel', 'csv')):
