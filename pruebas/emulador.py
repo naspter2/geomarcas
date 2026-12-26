@@ -210,7 +210,7 @@ def detail(name):
 
 
 def goto(coords):
-    tap('Lugar, punto o coord'); sh('input keyevent 123'); [sh('input keyevent 67') for _ in range(24)]; sh(f"input text '{coords}'"); sh('input keyevent 66'); time.sleep(5)
+    tap('43.7384,7.4246') if find('43.7384,7.4246', wait=1) else tap('Lugar, punto o coord'); sh('input keyevent 123'); [sh('input keyevent 67') for _ in range(24)]; sh(f"input text '{coords}'"); sh('input keyevent 66'); time.sleep(5)
 
 
 print('Satélite con señal:', detail('26-satelite-con-senal'))

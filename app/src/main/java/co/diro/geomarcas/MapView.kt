@@ -342,7 +342,7 @@ class MapView(ctx: Context) : View(ctx) {
             c.drawLine(x, y, x + w, y, stroke); c.drawLine(x, y - d(5), x, y, stroke); c.drawLine(x + w, y - d(5), x + w, y, stroke)
         }
         drawLabel(c, if (m >= 1000) "%.0f km".format(ES, m / 1000) else if (m >= 1) "%.0f m".format(ES, m) else "%.1f m".format(ES, m), x + w / 2, y - d(8))
-        val credit = (if (offline) "Solo mapas guardados · " else "") + layer.credit
+        val credit = (if (offline) "Solo mapas guardados · " else "") + layer.credit + if (fallback != null && "OpenStreetMap" !in layer.credit) " · © OpenStreetMap" else ""
         label.textAlign = Paint.Align.RIGHT; val size = label.textSize; label.textSize = d(10)
         label.style = Paint.Style.STROKE; label.strokeWidth = d(3); label.color = 0xF2FFFFFF.toInt(); c.drawText(credit, width - d(8), height - d(8), label)
         label.style = Paint.Style.FILL; label.color = 0xFF16202B.toInt(); c.drawText(credit, width - d(8), height - d(8), label)

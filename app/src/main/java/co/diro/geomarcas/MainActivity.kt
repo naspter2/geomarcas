@@ -628,7 +628,7 @@ class MainActivity : Activity(), LocationListener {
         }
         if (progress != null) actions += "Bajando Colombia: $progress. Cancelar" to { ColombiaMap.cancel(this); toast("Descarga cancelada") }
         else if (!ColombiaMap.exists(this)) actions += "Descargar Colombia (calles, sin internet)" to {
-            choose("El mapa pesa varios cientos de MB", listOf("Bajar solo con WiFi", "Bajar también con datos móviles")) { ColombiaMap.start(this, mobileData = it == 1); toast("Bajando. Puedes seguir usando la app") }
+            choose("El mapa pesa unos 350 MB", listOf("Bajar solo con WiFi", "Bajar también con datos móviles")) { ColombiaMap.start(this, mobileData = it == 1); toast("Bajando. Puedes seguir usando la app") }
         }
         actions += "Agregar mapa desde un archivo" to {
             try { startActivityForResult(Intent(Intent.ACTION_OPEN_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE).setType("*/*"), REQ_MAP_FILE) } catch (e: ActivityNotFoundException) { toast("Este celular no tiene explorador de archivos") }
