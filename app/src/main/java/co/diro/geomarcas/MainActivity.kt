@@ -80,7 +80,12 @@ class MainActivity : Activity(), LocationListener {
         gps = getSystemService(Context.LOCATION_SERVICE) as LocationManager
         map = MapView(this).apply {
             onMove = { centerLine?.text = centerText(); updateMeasure() }
-            onTap = { tapped -> search.hideKeyboard(); search.clearFocus(); if (mode == Mode.IDLE || mode == Mode.ITEM) { if (tapped != null) showItem(tapped) else if (mode == Mode.ITEM) showIdle() } }
+            onTap = { tapped -> search.hideKeyboard(); search.clearFocus(); when {
+                mode == Mode.MEASURE -> if (tapped?.type == Type.POINT) addVertex(tapped.pts[0])
+                mode == Mode.CAPTURE -> Unit
+                tapped != null -> showItem(tapped)
+                mode == Mode.ITEM -> showIdle()
+            } }
             onHold = { if (mode == Mode.IDLE || mode == Mode.ITEM) edit(newItem(Type.POINT, listOf(it))) }
         }
         val cam = Store.camera.split(' ').mapNotNull { it.toDoubleOrNull() }
@@ -321,7 +326,7 @@ class MainActivity : Activity(), LocationListener {
         v.bar.progress = minOf(fixes.size, Store.readings)
         if (p == null) return
         v.error.text = meters(p.err); v.error.setTextColor(getColor(qualityColor(p.err)))
-        v.detail.text = "${fixes.size} de ${Store.readings} lecturas" + if (p.discarded > 0) " · ${p.discarded} descartadas" else ""
+        v.detail.text = (if (fixes.size < Store.readings) "${fixes.size} de ${Store.readings} lecturas" else "${fixes.size} lecturas") + if (p.discarded > 0) " · ${p.discarded} descartadas" else ""
         val done = fixes.size >= Store.readings
         v.hint.text = when {
             p.moving -> "Te estás moviendo: así el promedio no sirve. Quédate quieto."
@@ -363,7 +368,7 @@ class MainActivity : Activity(), LocationListener {
 
     private fun pickMeasure() {
         val types = listOf(Type.LINE, Type.POLYGON, Type.CIRCLE)
-        choose("¿Qué vas a medir?", listOf("Distancia (línea)", "Área y perímetro (polígono)", "Radio (círculo)")) { draftType = types[it]; draftPts.clear(); showMeasure() }
+        choose("¿Qué vas a medir?", listOf("Distancia entre marcadores o puntos", "Área y perímetro", "Radio de un círculo")) { draftType = types[it]; draftPts.clear(); showMeasure() }
     }
 
     private fun showMeasure() {
@@ -396,11 +401,23 @@ class MainActivity : Activity(), LocationListener {
         val d = if (draftPts.isEmpty()) null else Item(type = draftType, pts = draftPts.toList(), color = COLORS[4])
         map.draft = d
         v.text = when {
-            d == null -> if (draftType == Type.CIRCLE) "Pon la mira en el centro del círculo" else "Pon la mira en el primer punto"
+            d == null -> if (draftType == Type.CIRCLE) "Toca un marcador o pon la mira en el centro" else "Toca el primer marcador, o usa la mira"
             draftType == Type.CIRCLE -> distance(d.pts[0], map.center).let { r -> "Radio ${formatLength(r)}\nÁrea ${formatArea(Math.PI * r * r)}" }
             draftType == Type.POLYGON && d.pts.size > 2 -> "Área ${formatArea(d.area)}\nPerímetro ${formatLength(d.length)}"
-            else -> "${formatLength(pathLength(d.pts))} · hasta la mira ${formatLength(distance(d.pts.last(), map.center))}"
+            d.pts.size == 1 -> "Desde ${nameAt(d.pts[0])}: toca el siguiente marcador\nHasta la mira ${formatLength(distance(d.pts[0], map.center))}"
+            else -> (if (d.pts.size > 2) "Total ${formatLength(pathLength(d.pts))} · ${d.pts.size - 1} tramos\n" else "") + span(d.pts[d.pts.size - 2], d.pts.last())
         }
+    }
+
+    /** El marcador que está justo en ese vértice, si el vértice se puso tocándolo. */
+    private fun markerAt(p: LatLng) = Store.items.firstOrNull { it.type == Type.POINT && it.pts[0] == p }
+    private fun nameAt(p: LatLng) = markerAt(p)?.name ?: "la mira"
+
+    private fun span(a: LatLng, b: LatLng): String {
+        val ma = markerAt(a); val mb = markerAt(b)
+        val names = if (ma != null || mb != null) "${ma?.name ?: "punto"} → ${mb?.name ?: "punto"}: " else "Último tramo: "
+        val error = if (ma?.err != null && mb?.err != null) " " + meters(distanceError(ma.err, mb.err)) else ""
+        return names + formatLength(distance(a, b)) + error
     }
 
     private fun saveMeasure() {
@@ -408,7 +425,8 @@ class MainActivity : Activity(), LocationListener {
         if (draftPts.size < needed) return toast("Faltan puntos: mínimo $needed")
         val radius = if (draftType == Type.CIRCLE) distance(draftPts[0], map.center) else 0.0
         if (draftType == Type.CIRCLE && radius < 0.5) return toast("Aleja la mira del centro para definir el radio")
-        edit(newItem(draftType, draftPts.toList()).copy(radius = radius))
+        val ends = listOf(draftPts.first(), draftPts.last()).mapNotNull(::markerAt).map { it.name }
+        edit(newItem(draftType, draftPts.toList()).copy(radius = radius, title = if (draftType == Type.LINE && ends.size == 2) ends.joinToString(" → ") else ""))
     }
 
     // ---------- Elemento seleccionado ----------
@@ -450,14 +468,17 @@ class MainActivity : Activity(), LocationListener {
             Mode.ITEM,
             row(text(item.name, 18f, bold = true).apply { maxLines = 2; layoutParams = lp(0, WRAP, 1f) }, iconButton(R.drawable.ic_cerrar, "Cerrar") { showIdle() }), scroll,
             row(
-                button("Cómo llegar", R.drawable.ic_ir, primary = true) { navigate(item) }.apply { layoutParams = lp(0, WRAP, 1f, r = 4) },
+                button("Cómo llegar", R.drawable.ic_ir, primary = true) { navigate(item) }.apply { layoutParams = lp(0, WRAP, 1f, r = 8) },
+                button("Medir desde aquí", R.drawable.ic_medir) { draftType = Type.LINE; draftPts.clear(); draftPts += item.pts[0]; showMeasure() }.apply { layoutParams = lp(0, WRAP, 1f); visibility = if (item.type == Type.POINT) View.VISIBLE else View.GONE }
+            ).apply { layoutParams = lp(MATCH, WRAP, t = 8) },
+            row(
                 iconButton(R.drawable.ic_editar, "Editar") { edit(item) },
                 iconButton(R.drawable.ic_compartir, "Compartir") { share(item) },
                 iconButton(R.drawable.ic_mover, "Corregir posición") { relocate(item) }.apply { visibility = if (item.type == Type.POINT) View.VISIBLE else View.GONE },
                 iconButton(R.drawable.ic_borrar, "Borrar", R.color.bad) {
                     confirm("¿Borrar «${item.name}»?", "No se puede deshacer.", "Borrar") { Store.delete(listOf(item)); Sync.schedule(this); refresh(); showIdle() }
                 }
-            ).apply { layoutParams = lp(MATCH, WRAP, t = 8) }
+            ).apply { setGravity(Gravity.CENTER); layoutParams = lp(MATCH, WRAP, t = 4) }
         )
         map.selected = item.id
         if (item.type == Type.POINT) map.flyTo(item.pts[0])

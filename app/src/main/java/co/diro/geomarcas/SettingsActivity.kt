@@ -53,7 +53,8 @@ class SettingsActivity : Activity() {
         val form = column(
             head("Tomar puntos"),
             labeled("Tu nombre", user, "Queda anotado en cada punto que tomes."),
-            labeled("Campos propios", column(fieldList, button("Agregar campo", R.drawable.ic_mas) { editField(null) }), "Salen en el formulario, en el Google Sheet y en las exportaciones."),
+            labeled("Campos propios", column(fieldList, button("Agregar campo", R.drawable.ic_mas) { editField(null) },
+                button("Usar campos de red eléctrica", R.drawable.ic_lista) { electricFields() }.apply { layoutParams = lp(MATCH, WRAP, t = 8) }), "Salen en el formulario, en el Google Sheet y en las exportaciones."),
             labeled("Lecturas para el punto preciso", readings, "Más lecturas quitan saltos, pero no bajan el error por debajo de lo que da el chip."),
             labeled("Formato de coordenadas", format),
             head("Google Sheet"),
@@ -82,6 +83,12 @@ class SettingsActivity : Activity() {
                 confirm("¿Quitar «${f.name}»?", "Los puntos que ya lo tienen conservan el dato.", "Quitar") { Store.fields = Store.fields - f; drawFields() }
             }
         ).apply { minimumHeight = dp(56) })
+    }
+
+    private fun electricFields() {
+        val missing = ELECTRIC_FIELDS.filter { f -> Store.fields.none { it.name.equals(f.name, true) } }
+        if (missing.isEmpty()) return toast("Ya los tienes todos")
+        confirm("¿Agregar ${missing.size} campos?", missing.joinToString(", ") { it.name } + ". Después los puedes cambiar o quitar.", "Agregar") { Store.fields = Store.fields + missing; drawFields() }
     }
 
     private fun editField(old: Field?) = choose("Tipo de campo", FieldType.values().map { it.label }) { t ->

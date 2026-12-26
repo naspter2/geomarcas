@@ -131,6 +131,15 @@ enum class FieldType(val label: String) {
 }
 data class Field(val name: String, val type: FieldType, val options: List<String> = emptyList())
 
+/** Campos de arranque para levantamiento de red eléctrica. */
+val ELECTRIC_FIELDS = listOf(
+    Field("Código", FieldType.TEXT), Field("Condición", FieldType.CHOICE, listOf("Bueno", "Regular", "Malo", "Urgente")),
+    Field("Altura del poste", FieldType.CHOICE, listOf("8 m", "10 m", "12 m", "14 m", "16 m", "Otra")),
+    Field("Capacidad kVA", FieldType.CHOICE, listOf("5", "10", "15", "25", "30", "37.5", "45", "50", "75", "112.5", "150", "225", "300", "500", "Otra")),
+    Field("Nivel de tensión", FieldType.CHOICE, listOf("Baja tensión", "13.2 kV", "34.5 kV", "Otro")),
+    Field("Medidor", FieldType.TEXT), Field("NIC", FieldType.TEXT)
+)
+
 fun encodeFields(f: List<Field>): String = JSONArray(f.map { JSONObject().put("n", it.name).put("t", it.type.name).put("o", JSONArray(it.options)) }).toString()
 fun decodeFields(s: String): List<Field> = if (s.isBlank()) emptyList() else JSONArray(s).let { a ->
     List(a.length()) { i ->

@@ -18,9 +18,9 @@ import android.widget.GridView
 import android.widget.ImageView
 import android.widget.LinearLayout
 
-/** Más de 7.000 iconos en una sola fuente (Material Design Icons, licencia Apache 2.0). */
+/** Los de red eléctrica son dibujos propios; los demás, más de 7.000, vienen en una sola fuente (Material Design Icons, Apache 2.0). */
 object Icons {
-    class Icon(val name: String, val glyph: String, val categories: List<String>, val words: String)
+    class Icon(val name: String, val glyph: String, val drawable: Int, val categories: List<String>, val words: String)
 
     private lateinit var app: Context
     private val font by lazy { Typeface.createFromAsset(app.assets, "icons.ttf") }
@@ -29,17 +29,27 @@ object Icons {
     fun open(ctx: Context) { app = ctx }
 
     val all: Map<String, Icon> by lazy {
+        val groupOf = GROUPS.flatMap { (g, l) -> l.map { it.first to g } }.toMap()
+        fun icon(name: String, glyph: String, drawable: Int, cats: List<String>, words: String) =
+            Icon(name, glyph, drawable, listOfNotNull(groupOf[name]) + cats, "${name.replace('-', ' ')} $words ${LABELS[name].orEmpty()} ${groupOf[name].orEmpty()}")
+        val map = LinkedHashMap<String, Icon>(10_000)
+        OWN.forEach { (n, id) -> map[n] = icon(n, "", id, emptyList(), "") }
         app.assets.open("icons.tsv").bufferedReader().useLines { lines ->
-            lines.map { it.split('\t') }.associateTo(LinkedHashMap(10_000)) { (name, code, cats, words) ->
-                name to Icon(name, String(Character.toChars(code.toInt(16))), cats.split('|'), "${name.replace('-', ' ')} $words ${SPANISH[name].orEmpty()}")
-            }
+            lines.map { it.split('\t') }.forEach { (n, code, cats, words) -> map[n] = icon(n, String(Character.toChars(code.toInt(16))), 0, cats.split('|'), words) }
         }
+        map
     }
 
     fun draw(c: Canvas, name: String, x: Float, y: Float, size: Float, color: Int) {
+        val i = all[name] ?: all.getValue("map-marker")
+        if (i.drawable != 0) {
+            val h = size / 2
+            app.getDrawable(i.drawable)!!.mutate().apply { setTint(color); setBounds((x - h).toInt(), (y - h).toInt(), (x + h).toInt(), (y + h).toInt()) }.draw(c)
+            return
+        }
         val p = Paint(Paint.ANTI_ALIAS_FLAG).apply { typeface = font; textSize = size; textAlign = Paint.Align.CENTER; this.color = color }
         // En esta fuente el centro del dibujo queda 0,375 em por encima de la línea base.
-        c.drawText((all[name] ?: all.getValue("map-marker")).glyph, x, y + size * 0.375f, p)
+        c.drawText(i.glyph, x, y + size * 0.375f, p)
     }
 
     fun bitmap(name: String, size: Int, color: Int): Bitmap = "$name $size $color".let { k ->
@@ -58,24 +68,72 @@ object Icons {
         return b
     }
 
-    /** Los de uso diario, con nombre en español; salen de primeros. */
-    val SPANISH = linkedMapOf(
-        "map-marker" to "Marcador", "sign-pole" to "Poste", "meter-electric" to "Medidor", "transmission-tower" to "Torre", "lightning-bolt" to "Rayo energía",
-        "current-ac" to "Transformador corriente", "electric-switch" to "Interruptor", "fuse" to "Fusible", "outdoor-lamp" to "Lámpara alumbrado", "power-plug" to "Enchufe",
-        "home" to "Casa", "home-city" to "Edificio", "store" to "Tienda local", "factory" to "Fábrica industria", "water" to "Agua", "pipe" to "Tubo tubería", "meter-gas" to "Medidor de gas",
-        "tree" to "Árbol", "sprout" to "Cultivo", "cow" to "Ganado vaca", "alert" to "Alerta peligro", "wrench" to "Herramienta reparación", "fire" to "Fuego", "camera" to "Cámara",
-        "cctv" to "Cámara de vigilancia", "wifi" to "WiFi", "account" to "Persona cliente", "package-variant" to "Paquete", "car" to "Carro", "motorbike" to "Moto", "truck" to "Camión",
-        "road-variant" to "Vía carretera", "bridge" to "Puente", "parking" to "Parqueadero", "gas-station" to "Gasolina", "hospital-box" to "Salud hospital", "school" to "Escuela colegio",
-        "church" to "Iglesia", "bank" to "Banco", "silverware-fork-knife" to "Comida restaurante", "flag" to "Bandera", "star" to "Estrella", "heart" to "Corazón",
-        "check-bold" to "Bien listo", "close-thick" to "Mal equis", "help" to "Duda pregunta"
+    private val OWN = listOf(
+        "poste-concreto" to R.drawable.red_poste_concreto, "poste-madera" to R.drawable.red_poste_madera, "poste-metalico" to R.drawable.red_poste_metalico,
+        "estructura-h" to R.drawable.red_estructura_h, "retenida" to R.drawable.red_retenida, "cruceta" to R.drawable.red_cruceta,
+        "luminaria" to R.drawable.red_luminaria, "camara-subterranea" to R.drawable.red_camara_subterranea, "transformador" to R.drawable.red_transformador,
+        "poste-transformador" to R.drawable.red_poste_transformador, "transformador-monofasico" to R.drawable.red_transformador_monofasico, "transformador-trifasico" to R.drawable.red_transformador_trifasico,
+        "banco-transformadores" to R.drawable.red_banco_transformadores, "transformador-pedestal" to R.drawable.red_transformador_pedestal, "subestacion" to R.drawable.red_subestacion,
+        "regulador-tension" to R.drawable.red_regulador_tension, "cortacircuito" to R.drawable.red_cortacircuito, "pararrayos" to R.drawable.red_pararrayos,
+        "reconectador" to R.drawable.red_reconectador, "seccionador" to R.drawable.red_seccionador, "interruptor-potencia" to R.drawable.red_interruptor_potencia,
+        "puesta-tierra" to R.drawable.red_puesta_tierra, "capacitores" to R.drawable.red_capacitores, "tablero" to R.drawable.red_tablero,
+        "linea-aerea" to R.drawable.red_linea_aerea, "conductor" to R.drawable.red_conductor, "cable-subterraneo" to R.drawable.red_cable_subterraneo,
+        "empalme" to R.drawable.red_empalme, "aislador" to R.drawable.red_aislador, "derivacion" to R.drawable.red_derivacion,
+        "acometida" to R.drawable.red_acometida, "macromedidor" to R.drawable.red_macromedidor, "caja-medidores" to R.drawable.red_caja_medidores,
+        "poste-inclinado" to R.drawable.red_poste_inclinado, "poste-partido" to R.drawable.red_poste_partido, "linea-caida" to R.drawable.red_linea_caida,
+        "arbol-en-red" to R.drawable.red_arbol_en_red
     )
+
+    /** Los que salen en el formulario, por grupos y con nombre. */
+    val GROUPS = linkedMapOf(
+        "Postes y estructuras" to listOf(
+            "poste-concreto" to "Poste de concreto", "poste-madera" to "Poste de madera", "poste-metalico" to "Poste metálico", "poste-transformador" to "Poste con transformador",
+            "estructura-h" to "Estructura en H", "cruceta" to "Cruceta", "retenida" to "Retenida o templete", "transmission-tower" to "Torre",
+            "luminaria" to "Luminaria", "camara-subterranea" to "Cámara subterránea"
+        ),
+        "Transformadores" to listOf(
+            "transformador" to "Transformador", "transformador-monofasico" to "Monofásico", "transformador-trifasico" to "Trifásico", "banco-transformadores" to "Banco de transformadores",
+            "transformador-pedestal" to "Tipo pedestal", "subestacion" to "Subestación", "regulador-tension" to "Regulador de tensión"
+        ),
+        "Protecciones y maniobra" to listOf(
+            "cortacircuito" to "Cortacircuito (cañuela)", "pararrayos" to "Pararrayos (DPS)", "reconectador" to "Reconectador", "seccionador" to "Seccionador",
+            "interruptor-potencia" to "Interruptor", "fuse" to "Fusible", "puesta-tierra" to "Puesta a tierra", "capacitores" to "Banco de capacitores",
+            "tablero" to "Tablero"
+        ),
+        "Conductores y accesorios" to listOf(
+            "linea-aerea" to "Línea aérea", "conductor" to "Conductor o cable", "cable-subterraneo" to "Cable subterráneo", "aislador" to "Aislador",
+            "empalme" to "Empalme", "derivacion" to "Derivación", "acometida" to "Acometida"
+        ),
+        "Medición y usuarios" to listOf(
+            "meter-electric" to "Medidor", "macromedidor" to "Macromedidor", "caja-medidores" to "Caja de medidores", "radio-tower" to "Concentrador o antena",
+            "home" to "Residencial", "store" to "Comercial", "factory" to "Industrial", "office-building" to "Edificio",
+            "account" to "Usuario"
+        ),
+        "Novedades en la red" to listOf(
+            "poste-inclinado" to "Poste inclinado", "poste-partido" to "Poste partido", "linea-caida" to "Línea caída", "arbol-en-red" to "Árbol en la red",
+            "power-plug-off" to "Conexión ilegal", "flash-alert" to "Riesgo eléctrico", "thermometer-alert" to "Punto caliente", "oil" to "Fuga de aceite",
+            "lightbulb-off" to "Sin servicio", "home-alert" to "Casa muy cerca de la red", "account-hard-hat" to "Cuadrilla trabajando", "wrench" to "Por reparar",
+            "check-bold" to "Revisado"
+        ),
+        "Generales" to listOf(
+            "map-marker" to "Marcador", "alert" to "Alerta", "flag" to "Bandera", "star" to "Estrella",
+            "help" to "Duda", "close-thick" to "Descartado", "camera" to "Foto", "package-variant" to "Bodega o paquete",
+            "car" to "Carro", "motorbike" to "Moto", "truck" to "Camión", "parking" to "Parqueadero",
+            "gas-station" to "Gasolina", "road-variant" to "Vía", "bridge" to "Puente", "tree" to "Árbol",
+            "sprout" to "Cultivo", "cow" to "Ganado", "water" to "Agua", "pipe" to "Tubería",
+            "meter-gas" to "Medidor de gas", "hospital-box" to "Hospital", "school" to "Colegio", "church" to "Iglesia",
+            "bank" to "Banco", "silverware-fork-knife" to "Restaurante", "home-city" to "Barrio", "cctv" to "Cámara de vigilancia",
+            "wifi" to "WiFi", "fire" to "Fuego"
+        )
+    )
+    val LABELS: Map<String, String> = GROUPS.values.flatten().toMap()
 }
 
 fun Activity.pickIcon(onPick: (String) -> Unit) {
-    val categories = listOf("Todas las categorías") + Icons.all.values.flatMap { it.categories }.distinct().sorted()
+    val categories = listOf("Todas las categorías") + Icons.GROUPS.keys + (Icons.all.values.flatMap { it.categories }.distinct() - Icons.GROUPS.keys).sorted()
     var category = 0
     var shown = emptyList<Icons.Icon>()
-    val first = Icons.SPANISH.keys.mapNotNull { Icons.all[it] }
+    val first = Icons.LABELS.keys.mapNotNull { Icons.all[it] }
     val search = input("Buscar: poste, casa, truck, pump…")
     val grid = GridView(this).apply { numColumns = GridView.AUTO_FIT; columnWidth = dp(56); layoutParams = lp(MATCH, 0, 1f, t = 8) }
     val adapter = object : BaseAdapter() {
@@ -84,7 +142,7 @@ fun Activity.pickIcon(onPick: (String) -> Unit) {
         override fun getItemId(i: Int) = i.toLong()
         override fun getView(i: Int, old: View?, parent: ViewGroup): View = (old as ImageView? ?: ImageView(this@pickIcon).apply { scaleType = ImageView.ScaleType.CENTER; minimumHeight = dp(56) }).apply {
             setImageBitmap(Icons.bitmap(shown[i].name, dp(32), getColor(R.color.ink)))
-            contentDescription = Icons.SPANISH[shown[i].name] ?: shown[i].name.replace('-', ' ')
+            contentDescription = Icons.LABELS[shown[i].name] ?: shown[i].name.replace('-', ' ')
         }
     }
     fun filter() {

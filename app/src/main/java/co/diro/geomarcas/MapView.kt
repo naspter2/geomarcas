@@ -185,10 +185,12 @@ class MapView(ctx: Context) : View(ctx) {
         c.drawColor(context.getColor(R.color.ground))
         layer.sources.forEach { drawTiles(c, it) }
         items.forEach { if (it.type != Type.POINT) drawShape(c, it, it.id == selected) }
+        if (!clean) drawMe(c)
         drawPoints(c)
         drawTrack(c)
+        items.firstOrNull { it.id == selected }?.let { drawSpans(c, it) }
         draft?.let { drawDraft(c, it) }
-        if (!clean) { drawMe(c); drawCrosshair(c) }
+        if (!clean) drawCrosshair(c)
         drawScale(c)
     }
 
@@ -237,6 +239,17 @@ class MapView(ctx: Context) : View(ctx) {
         c.drawPath(path, stroke)
     }
 
+    /** Largo de cada tramo sobre la línea, si cabe. */
+    private fun drawSpans(c: Canvas, it: Item) {
+        val n = it.pts.size
+        if (it.type == Type.POINT || it.type == Type.CIRCLE || n > 60) return
+        for (i in 0 until if (it.type == Type.POLYGON && n > 2) n else n - 1) {
+            val j = (i + 1) % n
+            val x1 = sx(it.world[i * 2]); val y1 = sy(it.world[i * 2 + 1]); val x2 = sx(it.world[j * 2]); val y2 = sy(it.world[j * 2 + 1])
+            if (hypot(x2 - x1, y2 - y1) > d(56)) drawLabel(c, formatLength(distance(it.pts[i], it.pts[j])), (x1 + x2) / 2, (y1 + y2) / 2 - d(6))
+        }
+    }
+
     private fun drawPoints(c: Canvas) {
         val m = d(60)
         val visible = items.filter { it.type == Type.POINT && sx(it.world[0]) in -m..width + m && sy(it.world[1]) in -m..height + m }
@@ -250,7 +263,7 @@ class MapView(ctx: Context) : View(ctx) {
             val big = it.id == selected
             val b = pin(it.color, it.icon, big)
             c.drawBitmap(b, x - b.width / 2f, y - b.height, null)
-            if (it.title.isNotBlank() && (big || visible.size <= 40)) drawLabel(c, it.title, x, y + d(15))
+            if (it.title.isNotBlank() && (big || visible.size <= 40)) drawLabel(c, it.title, x, y + d(20))
         }
     }
 
@@ -289,6 +302,7 @@ class MapView(ctx: Context) : View(ctx) {
             fill.color = -1; c.drawCircle(sx(it.world[i * 2]), sy(it.world[i * 2 + 1]), d(6), fill)
             fill.color = it.color; c.drawCircle(sx(it.world[i * 2]), sy(it.world[i * 2 + 1]), d(4), fill)
         }
+        drawSpans(c, it)
     }
 
     private fun drawMe(c: Canvas) {

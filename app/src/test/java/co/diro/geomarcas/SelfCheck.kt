@@ -36,6 +36,9 @@ fun main() {
     // Promediar no arregla un sesgo común a todas las lecturas: el error informado debe seguir cubriéndolo.
     average(List(60) { fix(4.0, 0.0, 4.5) })!!.let { check(it.err >= distance(it.pos, v)) }
 
+    near(distanceError(3.0, 4.0), 5.0, 1e-9, "error de una distancia")
+    check(ELECTRIC_FIELDS.none { it.name.lowercase() in RESERVED } && decodeFields(encodeFields(ELECTRIC_FIELDS)) == ELECTRIC_FIELDS)
+
     // Coordenadas
     check(formatCoords(v, 0) == "10.463100, -73.253200")
     check(formatCoords(v, 2) == "10° 27' 47.16\" N, 73° 15' 11.52\" W") { formatCoords(v, 2) }

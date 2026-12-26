@@ -35,6 +35,11 @@ En **Ajustes > Configurar otro celular > Compartir** se manda un mensaje por Wha
 - Puedes agregar columnas y cambiarlas de orden. No cambies los nombres de las que crea la app.
 - Las fotos no suben a la hoja: salen en el KMZ.
 
+## Medir entre marcadores
+Toca un marcador y **Medir desde aquí**, o **Medir > Distancia**, y ve tocando los siguientes. Muestra cada tramo, el total y el error.
+
+Dos postes con ±4 m cada uno dan una distancia con ±5,7 m. Sirve para estimar un vano, no para reemplazar el decámetro o el medidor láser.
+
 ## Exportar
 **Lista > Exportar** saca todo, lo filtrado, una carpeta o lo elegido con toque largo.
 

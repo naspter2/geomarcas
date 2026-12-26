@@ -30,6 +30,9 @@ fun distance(a: LatLng, b: LatLng): Double {
     return 2 * 6371008.8 * asin(min(1.0, sqrt(h)))
 }
 
+/** Error de una distancia entre dos puntos medidos con GPS: los dos errores se combinan. */
+fun distanceError(a: Double, b: Double) = hypot(a, b)
+
 fun pathLength(pts: List<LatLng>, closed: Boolean = false): Double =
     pts.zipWithNext(::distance).sum() + if (closed && pts.size > 2) distance(pts.last(), pts.first()) else 0.0
 

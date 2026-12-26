@@ -128,7 +128,7 @@ object Store {
     var key by Pref("clave", "")
     private var fieldJson by Pref("campos", "")
     var lastFolder by Pref("ultima_carpeta", "")
-    var lastIcon by Pref("ultimo_icono", "map-marker")
+    var lastIcon by Pref("ultimo_icono", "poste-concreto")
     var lastColor by Pref("ultimo_color", hex(COLORS[0]))
     var camera by Pref("camara", "")
     var syncStatus by Pref("estado_nube", "")

@@ -22,8 +22,8 @@ def gps():
         i += 1
         pos[0] += moving[0]
         j = ((i * 7) % 5 - 2) * 4e-6
-        r = adb('emu', 'geo', 'fix', f'{pos[1] + j:.6f}', f'{pos[0] - j:.6f}', '169', '14')
-        if i % 40 == 1: print('gps', pos, r.strip(), flush=True)
+        r = adb('emu', 'geo', 'fix', f'{pos[1] + j:.6f}', f'{pos[0] - j:.6f}', '169', '12')
+        if 'OK' not in r: print('gps', r.strip(), flush=True)
         time.sleep(0.8)
 
 
@@ -95,10 +95,22 @@ tap('Tomar punto GPS preciso'); time.sleep(8); shot('02-midiendo')
 need('Listo. Ya puedes', wait=60); shot('03-medido')
 tap('Usar este punto')
 write('Ej.: Poste 14', 'Poste 14'); write('Notas del sitio', 'Transformador en la esquina'); write('Sin carpeta', 'Zona Norte/Postes'); shot('04-formulario')
-swipe(540, 1700, 540, 700); tap('Icono Poste'); shot('05-iconos')
-tap('Buscar entre'); need('Elige un icono'); write('Buscar: poste', 'transformador'); shot('06-buscar-icono'); tap('Transformador corriente')
+swipe(540, 1700, 540, 700); tap('Grupo Transformadores'); shot('05-iconos')
+tap('Buscar entre'); need('Elige un icono'); write('Buscar: poste', 'poste'); shot('06-buscar-icono'); tap('Poste con transformador')
 tap('Guardar', exact=True); need('Error estimado'); time.sleep(3); shot('07-punto')
 tap('Cerrar', exact=True)
+
+# Segundo poste a 44 m, y medida de marcador a marcador
+pos[0] += 4e-4; time.sleep(5)
+tap('Tomar punto GPS preciso'); need('Listo. Ya puedes', wait=60); tap('Usar este punto')
+write('Ej.: Poste 14', 'Poste 15'); tap('Guardar', exact=True); need('Medir desde aquí'); time.sleep(2); shot('07b-segundo')
+tap('Medir desde aquí'); need('Desde Poste 15')
+x, y = center(need('Mapa', exact=True)); d = 2.625
+px = 44.24 / (40075016.686 * 0.98337 / (256 * d * 0.6 * 2 ** 18))
+sh(f'input tap {x} {int(y + px - 20 * d)}'); n = need('Poste 15 → Poste 14'); print('Medida:', n.get('text')); shot('07c-entre-postes')
+m = float(re.search(r': ([\d,]+) m ±', n.get('text')).group(1).replace(',', '.'))
+if abs(m - 44.2) > 2: raise SystemExit(f'La distancia entre postes salió {m}, se esperaba 44,2')
+tap('Guardar', exact=True); need('Guardar línea'); tap('Guardar', exact=True); need('Distancia 4'); shot('07d-tramo'); tap('Cerrar', exact=True)
 
 # Satélite
 tap('Cambiar mapa'); shot('08-mapas'); tap('Satélite con nombres'); time.sleep(12); shot('09-satelite')
@@ -124,7 +136,7 @@ x, y = center(need('Poste 14')); sh(f'input swipe {x} {y} {x} {y} 900'); time.sl
 tap('Copiar a otra carpeta'); write('Carpeta. Con /', 'Copia'); tap('Copiar', exact=True); need('Copia  ·  1')
 tap('Ordenar y más opciones'); tap('Buscar duplicados'); shot('18-duplicados'); tap('Buscar', exact=True); need('1 elegidos'); shot('19-duplicado-elegido')
 tap('Borrar elegidos'); tap('Borrar 1'); time.sleep(1)
-if find('Copia  ·  1', wait=2) or find('Postes  ·  1', wait=2) is None and find('Copia', wait=1) is None: raise SystemExit('El borrado de duplicados no quedó bien')
+if sum(n.get('text') == 'Poste 14' for n in nodes()) != 1: raise SystemExit('Debía quedar un solo Poste 14')
 for kind, ext in (('KMZ con fotos', 'kmz'), ('KML (Google', 'kml'), ('CSV para Excel', 'csv')):
     tap('Exportar', exact=True); tap(kind); need('Guardar en el celular'); shot('20-exportar-' + ext)
     name = sh(f'run-as {PKG} ls cache/export').split()[0]
@@ -138,6 +150,7 @@ sh('input keyevent 4'); time.sleep(1)
 
 # Ajustes: campos propios
 tap('Ajustes', exact=True); shot('21-ajustes'); tap('Agregar campo'); tap('Teléfono'); write('Nombre. Ej.', 'Contacto'); tap('Guardar', exact=True); need('Editar campo Contacto')
+tap('Usar campos de red'); tap('Agregar', exact=True); need('Editar campo Capacidad')
 swipe(540, 1900, 540, 500); shot('22-ajustes-hoja'); tap('Probar y subir ahora'); need('Falta la dirección'); sh('input keyevent 4'); time.sleep(1)
 
 # Buscar coordenadas, tema oscuro y reabrir: los datos siguen ahí
@@ -145,5 +158,6 @@ tap('Lugar, punto o coord'); sh("input text '10.4631,-73.2532'"); sh('input keye
 sh('cmd uimode night yes'); time.sleep(4); shot('23-oscuro')
 sh(f'am force-stop {PKG}'); sh(f'am start -W -n {PKG}/.MainActivity'); need('Tomar punto GPS preciso', wait=30)
 tap('Lista de puntos'); need('Lote'); need('Ruta 20'); shot('24-lista-oscuro')
+tap('Poste 14', exact=True); tap('Editar', exact=True); swipe(540, 1700, 540, 700); shot('25-campos'); tap('Capacidad kVA') if find('Capacidad kVA', wait=2) else None
 crash()
 print('OK: recorrido completo')

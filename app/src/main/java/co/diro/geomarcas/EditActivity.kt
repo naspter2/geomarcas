@@ -12,6 +12,7 @@ import android.net.Uri
 import android.os.Bundle
 import android.provider.MediaStore
 import android.text.InputType
+import android.view.Gravity
 import android.view.View
 import android.widget.ArrayAdapter
 import android.widget.AutoCompleteTextView
@@ -50,6 +51,8 @@ class EditActivity : Activity() {
     private val fields = LinkedHashMap<String, EditText>()
     private lateinit var colorRow: LinearLayout
     private lateinit var iconRow: LinearLayout
+    private lateinit var groupRow: LinearLayout
+    private var group = ""
     private lateinit var photoRow: LinearLayout
 
     override fun onCreate(state: Bundle?) {
@@ -66,20 +69,22 @@ class EditActivity : Activity() {
             f.threshold = 1
             f.setAdapter(ArrayAdapter(this, android.R.layout.simple_dropdown_item_1line, Store.folders))
         }
-        colorRow = row(); iconRow = row(); photoRow = row()
+        colorRow = row(); iconRow = row().apply { setGravity(Gravity.TOP) }; groupRow = row(); photoRow = row()
+        group = Icons.GROUPS.entries.firstOrNull { g -> g.value.any { it.first == item.icon } }?.key ?: "Generales"
 
         val form = column(labeled("Título", title), labeled("Descripción", desc), labeled("Carpeta", folder, "Nueva o existente. Con / haces subcarpetas: Zona Norte/Postes"))
         if (item.type == Type.CIRCLE) {
             radius = input("Metros", "%.2f".format(Locale.US, item.radius), InputType.TYPE_CLASS_NUMBER or InputType.TYPE_NUMBER_FLAG_DECIMAL)
             form.addView(labeled("Radio en metros", radius!!))
         }
-        val defined = Store.fields
+        // Los campos propios son de los puntos; a una línea o un área solo se le muestran si ya los trae.
+        val defined = if (item.type == Type.POINT) Store.fields else emptyList()
         for (f in defined + item.fields.keys.filter { k -> defined.none { it.name == k } }.map { Field(it, FieldType.TEXT) }) {
             fields[f.name] = fieldInput(f, item.fields[f.name].orEmpty())
             form.addView(labeled(f.name, fields[f.name]!!))
         }
         form.addView(labeled("Color", HorizontalScrollView(this).apply { addView(colorRow) }))
-        if (item.type == Type.POINT) form.addView(labeled("Icono", column(HorizontalScrollView(this).apply { addView(iconRow) },
+        if (item.type == Type.POINT) form.addView(labeled("Icono", column(HorizontalScrollView(this).apply { addView(groupRow); isHorizontalScrollBarEnabled = false }, HorizontalScrollView(this).apply { addView(iconRow) },
             button("Buscar entre ${Icons.all.size} iconos", R.drawable.ic_buscar) { pickIcon { item = item.copy(icon = it); drawIcons() } }.apply { layoutParams = lp(MATCH, WRAP, t = 6) })))
         form.addView(labeled("Fotos", column(
             HorizontalScrollView(this).apply { addView(photoRow) },
@@ -143,16 +148,37 @@ class EditActivity : Activity() {
     }
 
     private fun drawIcons() {
-        iconRow.removeAllViews()
-        for (name in (listOf(item.icon) + Icons.SPANISH.keys).distinct()) iconRow.addView(ImageView(this).apply {
-            val on = name == item.icon
-            scaleType = ImageView.ScaleType.CENTER
-            setImageBitmap(Icons.bitmap(name, dp(28), if (on) -1 else getColor(R.color.ink)))
-            if (on) background = GradientDrawable().apply { setColor(item.color); setCornerRadius(dp(12).toFloat()) }
-            contentDescription = "Icono ${Icons.SPANISH[name] ?: name}" + if (on) ", elegido" else ""
+        groupRow.removeAllViews()
+        for (g in Icons.GROUPS.keys) groupRow.addView(text(g, 14f, if (g == group) R.color.on_accent else R.color.ink, bold = true).apply {
+            gravity = Gravity.CENTER; minHeight = dp(44); setPadding(dp(14), 0, dp(14), 0)
+            background = pressable(box(if (g == group) R.color.accent else R.color.ground, 22), 22)
+            contentDescription = "Grupo $g" + if (g == group) ", elegido" else ""
             isFocusable = true
-            setOnClickListener { item = item.copy(icon = name); drawIcons() }
-        }, lp(48, 48))
+            setOnClickListener { group = g; drawIcons() }
+        }, lp(WRAP, WRAP, r = 8, b = 8))
+
+        // Que el grupo elegido se vea, aunque sea el último.
+        groupRow.post { (groupRow.parent as HorizontalScrollView).smoothScrollTo(groupRow.getChildAt(Icons.GROUPS.keys.indexOf(group)).left - dp(24), 0) }
+
+        iconRow.removeAllViews()
+        val icons = Icons.GROUPS.getValue(group)
+        val shown = if (icons.any { it.first == item.icon }) icons else listOf(item.icon to (Icons.LABELS[item.icon] ?: "Elegido")) + icons
+        for ((name, label) in shown) {
+            val on = name == item.icon
+            val image = ImageView(this).apply {
+                scaleType = ImageView.ScaleType.CENTER
+                setImageBitmap(Icons.bitmap(name, dp(30), if (on) -1 else getColor(R.color.ink)))
+                if (on) background = GradientDrawable().apply { setColor(item.color); setCornerRadius(dp(12).toFloat()) }
+            }
+            iconRow.addView(column().apply {
+                setGravity(Gravity.CENTER_HORIZONTAL)
+                addView(image, lp(48, 48))
+                addView(text(label, 12f, if (on) R.color.ink else R.color.muted, bold = on).apply { gravity = Gravity.CENTER_HORIZONTAL; maxLines = 2 }, lp(MATCH, WRAP, t = 2))
+                contentDescription = "Icono $label" + if (on) ", elegido" else ""
+                isFocusable = true
+                setOnClickListener { item = item.copy(icon = name); drawIcons() }
+            }, lp(84, WRAP, r = 2))
+        }
     }
 
     private fun drawPhotos() {
