@@ -271,10 +271,10 @@ for _ in range(6):  # avisos de la primera vez
     if b is None: break
     x, y = center(b); sh(f'input tap {x} {y}'); time.sleep(2)
 shot('33-camara'); sh('input keyevent 27'); time.sleep(5); shot('34-camara-tomada')
-b = find('Done', wait=6) or find('Listo', wait=1)
-if b is None: print('SIN PROBAR: la cámara del emulador no entregó la foto')
+sh('input tap 540 2180')  # el visto bueno de la cámara no tiene texto
+if find('Tomar foto', wait=25) is None: print('SIN PROBAR: la cámara del emulador no entregó la foto')
 else:
-    x, y = center(b); sh(f'input tap {x} {y}'); need('Tomar foto', wait=20); time.sleep(3); shot('35-con-foto'); tap('Guardar', exact=True); time.sleep(5); shot('36-guardada')
+    scroll('Tomar foto'); time.sleep(3); shot('35-con-foto'); tap('Guardar', exact=True); time.sleep(5); shot('36-guardada')
     jpg = subprocess.run(['adb', 'shell', '-T', 'run-as', PKG, 'sh'], input=b'cat files/photos/camara-*\n', capture_output=True, timeout=120).stdout
     open('capturas/37-foto-con-sello.jpg', 'wb').write(jpg); print('Foto con sello:', len(jpg), 'bytes')
 crash()
