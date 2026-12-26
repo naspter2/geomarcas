@@ -11,8 +11,8 @@ android {
         applicationId = "co.diro.geomarcas"
         minSdk = 26
         targetSdk = 34
-        versionCode = 4
-        versionName = "1.3"
+        versionCode = 5
+        versionName = "1.4"
     }
     // Con la llave propia en app/geomarcas.jks el APK se instala encima del anterior. Sin ella se firma solo para pruebas.
     val key = file("geomarcas.jks")

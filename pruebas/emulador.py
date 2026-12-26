@@ -1,5 +1,5 @@
 """Recorre la app en un Android emulado con GPS simulado, toma capturas y falla si algo se cierra o no aparece."""
-import io, os, re, subprocess, sys, threading, time, zipfile, xml.etree.ElementTree as ET
+import io, json, os, re, subprocess, sys, threading, time, urllib.request, zipfile, xml.etree.ElementTree as ET
 
 PKG = 'co.diro.geomarcas'
 os.makedirs('capturas', exist_ok=True)
@@ -93,6 +93,21 @@ def scroll(s, up=False, **k):
     return need(s, wait=1, **k)
 
 
+def sheet():
+    """Lo que hay en la hoja simulada, por id."""
+    d = json.load(urllib.request.urlopen('http://localhost:8080/estado'))
+    return {r[0]: dict(zip(d[0], r)) for r in d[1:]} if d else {}
+
+
+def inspector(**punto):
+    """Otro celular del equipo guarda un punto."""
+    p = dict(id='remoto-1', tipo='punto', latitud=pos[0] + 2e-4, longitud=pos[1], usuario='Ana', estado='ACTIVO', carpeta='HT 5501', icono='poste-transformador',
+             error_m=4.2, modificado=time.strftime('%Y-%m-%d %H:%M:%S', time.gmtime()), creado='2026-12-26 08:00:00', **punto)
+    r = json.load(urllib.request.urlopen('http://localhost:8080/exec', json.dumps({'clave': 's3', 'puntos': [p]}).encode()))
+    assert r['ok'], r
+
+
+subprocess.Popen(['node', os.path.join(os.path.dirname(os.path.abspath(__file__)), 'servidor.js')])
 adb('wait-for-device')
 sh('settings put system screen_off_timeout 1800000')
 adb('install', '-r', '-g', sys.argv[1], check=True)
@@ -168,7 +183,23 @@ sh('input keyevent 4'); time.sleep(1)
 # Ajustes: campos propios
 tap('Ajustes', exact=True); shot('21-ajustes'); scroll('Agregar campo'); shot('21b-campos'); tap('Agregar campo'); tap('Teléfono'); write('Nombre. Ej.', 'Contacto'); tap('Guardar', exact=True); scroll('Editar campo Contacto')
 scroll('Quitar campo NIC'); tap('Quitar campo NIC'); tap('Quitar', exact=True); scroll('Poner los campos'); tap('Poner los campos'); tap('Agregar', exact=True); scroll('Editar campo NIC')
-scroll('Probar y subir ahora'); shot('22-ajustes-hoja'); tap('Probar y subir ahora'); need('Falta la dirección'); sh('input keyevent 4'); time.sleep(1)
+scroll('Probar y subir ahora'); shot('22-ajustes-hoja'); tap('Probar y subir ahora'); need('Falta la dirección')
+
+# En vivo: se conecta a la hoja, y ve lo que guarda otro inspector sin tocar nada
+write('https://script.google', 'http://10.0.2.2:8080/exec'); write('La misma CLAVE', 's3'); tap('Ver los puntos de todo el equipo')
+scroll('Ej.: Juan Poveda', up=True); write('Ej.: Juan Poveda', 'Juan'); scroll('Probar y subir ahora'); tap('Probar y subir ahora'); need('Se subieron'); shot('22b-conectado')
+print('En la hoja:', sorted(f['titulo'] for f in sheet().values()))
+sh('input keyevent 4'); need('En vivo'); time.sleep(4)
+inspector(titulo='Poste HT 1'); t = time.time(); need('Poste HT 1 · Ana', wait=60); print(f'Llegó en {time.time() - t:.0f} s'); shot('22c-en-vivo')
+tap('Poste HT 1 · Ana'); need('HT 5501'); time.sleep(2); shot('22d-punto-del-inspector')
+# Corrige el punto desde aquí y el cambio llega a la hoja
+tap('Editar', exact=True); tap('Poste HT 1', exact=True); sh('input keyevent 123'); sh("input text '-corregido'"); sh('input keyevent 111'); time.sleep(1); tap('Guardar', exact=True)
+t = time.time()
+while sheet()['remoto-1']['titulo'] != 'Poste HT 1-corregido':
+    if time.time() - t > 40: shot('ERROR'); raise SystemExit('La corrección no llegó a la hoja: ' + str(sheet()['remoto-1']))
+    time.sleep(1)
+print(f'Corrección en la hoja a los {time.time() - t:.0f} s'); assert sheet()['remoto-1']['usuario'] == 'Ana'
+tap('Cerrar', exact=True)
 
 # Buscar coordenadas, tema oscuro y reabrir: los datos siguen ahí
 tap('Lugar, punto o coord'); sh("input text '10.4631,-73.2532'"); sh('input keyevent 66'); time.sleep(3)

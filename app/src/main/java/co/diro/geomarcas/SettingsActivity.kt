@@ -60,7 +60,7 @@ class SettingsActivity : Activity() {
             head("Google Sheet"),
             labeled("Dirección del script", url, "Los pasos para crearlo están en LEEME.md."),
             labeled("Clave", key),
-            team, text("Trae lo que suban los demás y los cambios que se hagan en la hoja.", 13f, R.color.muted),
+            team, text("Con el mapa abierto ves en vivo lo que mapean los demás y lo que se corrija en la hoja.", 13f, R.color.muted),
             button("Probar y subir ahora", R.drawable.ic_nube, primary = true) { test() }.apply { layoutParams = lp(MATCH, 50, t = 16) },
             status,
             head("Configurar otro celular"),

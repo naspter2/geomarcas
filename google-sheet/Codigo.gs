@@ -23,10 +23,14 @@ function doPost(e) {
     const d = JSON.parse(e.postData.contents);
     if (CLAVE === 'CAMBIA-ESTA-CLAVE') return responder_({ ok: false, error: 'Cambia la CLAVE dentro del script y publica una versión nueva' });
     if (d.clave !== CLAVE) return responder_({ ok: false, error: 'La clave no coincide con la del script' });
-    // Varios inspectores pueden subir a la vez: uno espera al otro para no pisarse filas.
-    if (!candado.tryLock(25000)) return responder_({ ok: false, reintentar: true, error: 'La hoja está ocupada; se reintenta solo' });
-    const hoja = hoja_(d.campos || []);
-    guardar_(hoja, d.puntos || []);
+    let hoja = SpreadsheetApp.getActiveSpreadsheet().getSheetByName(HOJA);
+    // Leer no espera turno; escribir sí, para que dos inspectores no se pisen las filas.
+    if (!hoja || (d.puntos || []).length) {
+      if (!candado.tryLock(25000)) return responder_({ ok: false, reintentar: true, error: 'La hoja está ocupada; se reintenta solo' });
+      hoja = hoja_(d.campos || []);
+      guardar_(hoja, d.puntos || []);
+      SpreadsheetApp.flush();
+    }
     const r = { ok: true };
     if (typeof d.desde === 'number') Object.assign(r, leer_(hoja, d.desde));
     return responder_(r);

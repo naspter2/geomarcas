@@ -53,7 +53,10 @@ class MainActivity : Activity(), LocationListener {
     private lateinit var searchBar: View
     private var layers = LAYERS
     private var routeLine: TextView? = null
+    private lateinit var livePill: TextView
     private var syncedAt = 0L
+    private var syncing = false
+    private var online = true
     private lateinit var gps: LocationManager
     private var mode = Mode.IDLE
     private var last: Location? = null
@@ -109,9 +112,16 @@ class MainActivity : Activity(), LocationListener {
             tool(R.drawable.ic_mas, "Acercar") { map.zoomBy(1.0) }, tool(R.drawable.ic_menos, "Alejar") { map.zoomBy(-1.0) }
         ).apply { clipToPadding = false; clipChildren = false }
 
+        livePill = text("", 14f, bold = true).apply {
+            background = pressable(box(R.color.panel, 18), 18); elevation = dp(3).toFloat()
+            gravity = Gravity.CENTER_VERTICAL; minHeight = dp(36); maxLines = 2; setPadding(dp(14), dp(6), dp(14), dp(6))
+            setOnClickListener { Store.news?.let { n -> Store[n.id] }?.let(::focus) }
+        }
+
         val stage = FrameLayout(this).apply {
             addView(map)
             addView(searchBar, at(MATCH, WRAP, Gravity.TOP, 10))
+            addView(livePill, at(WRAP, WRAP, Gravity.TOP or Gravity.START, 10).apply { topMargin = dp(70); rightMargin = dp(70) })
             addView(tools, at(WRAP, WRAP, Gravity.TOP or Gravity.END, 10).apply { topMargin = dp(66) })
         }
         panel = column().apply { setPadding(dp(14), dp(12), dp(14), dp(14)) }
@@ -138,10 +148,13 @@ class MainActivity : Activity(), LocationListener {
         super.onResume()
         startGps()
         clock.post(tick)
-        Store.onRemote = { refresh(); if (mode == Mode.IDLE) showIdle() }
+        Store.onRemote = {
+            refresh(); updateLive()
+            // Si cambió el punto que está abierto, se muestra la versión nueva: editar la vieja borraría la corrección.
+            if (mode == Mode.IDLE) showIdle() else if (mode == Mode.ITEM) map.selected?.let { Store[it] }.let { if (it == null) showIdle() else if (it != shown) showItem(it) }
+        }
+        updateLive()
         Recorder.onUpdate = { map.invalidate() }
-        // Al abrir la app se sube lo pendiente y se trae lo del equipo, máximo una vez por minuto.
-        if (Store.url.isNotBlank() && SystemClock.elapsedRealtime() - syncedAt > 60_000) { syncedAt = SystemClock.elapsedRealtime(); thread { Sync.run() } }
     }
 
     override fun onPause() {
@@ -159,6 +172,33 @@ class MainActivity : Activity(), LocationListener {
             Mode.MEASURE -> if (draftPts.size > 1) confirm("¿Descartar la medida?", "Se pierden los ${draftPts.size} puntos marcados.", "Descartar", ::showIdle) else showIdle()
             Mode.CAPTURE -> onCaptureCancelled()
             Mode.ITEM -> showIdle()
+        }
+    }
+
+    // ---------- En vivo ----------
+
+    /** Con el mapa abierto: lo guardado sube enseguida y lo del equipo llega cada 30 segundos. */
+    private fun syncIfDue() {
+        if (syncing || Store.url.isBlank() || SystemClock.elapsedRealtime() - syncedAt < 30_000) return
+        syncedAt = SystemClock.elapsedRealtime()
+        if (!Store.team && Store.pendingCount() == 0) return
+        syncing = true
+        thread {
+            val r = Sync.run()
+            runOnUiThread { syncing = false; online = r.ok; updateLive(); if (mode == Mode.IDLE) showIdle() }
+        }
+    }
+    private fun syncNow() { syncedAt = -30_000 }
+
+    private fun updateLive() {
+        livePill.visibility = if (Store.team && Store.url.isNotBlank() && searchBar.visibility == View.VISIBLE) View.VISIBLE else View.GONE
+        val n = Store.news
+        livePill.setTextColor(getColor(if (online) R.color.good else R.color.bad))
+        livePill.text = "●  " + when {
+            !online -> "Sin conexión con la hoja"
+            n == null -> "En vivo"
+            n.author.isBlank() || n.author == Store.user -> "${n.name} · corregido ${formatDate(n.updated).substring(11, 16)}"
+            else -> "${n.name} · ${n.author} ${formatDate(n.updated).substring(11, 16)}"
         }
     }
 
@@ -192,7 +232,7 @@ class MainActivity : Activity(), LocationListener {
 
     private val tick = object : Runnable {
         override fun run() {
-            updateGpsLine(); updateRoute()
+            updateGpsLine(); updateRoute(); syncIfDue()
             if (fixes.isNotEmpty() && ageSeconds() > 4) captureView?.hint?.text = "Se perdió la señal del GPS. Espera quieto o busca cielo abierto."
             clock.postDelayed(this, 1000)
         }
@@ -256,6 +296,7 @@ class MainActivity : Activity(), LocationListener {
         gpsLine = null; centerLine = null; measureLine = null; captureView = null; routeLine = null
         // Midiendo o capturando no se puede salir a la lista: se perdería lo que va.
         searchBar.visibility = if (m == Mode.IDLE || m == Mode.ITEM) View.VISIBLE else View.GONE
+        updateLive()
         if (m != Mode.ITEM) map.selected = null
         if (m != Mode.MEASURE) map.draft = null
         if (m == Mode.CAPTURE) window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON) else window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
@@ -435,6 +476,8 @@ class MainActivity : Activity(), LocationListener {
 
     // ---------- Elemento seleccionado ----------
 
+    private var shown: Item? = null
+
     private fun showItem(item: Item) {
         val info = column()
         fun line(s: String, color: Int = R.color.muted) = info.addView(text(s, 14f, color).apply { setPadding(0, dp(2), 0, dp(2)) })
@@ -480,11 +523,12 @@ class MainActivity : Activity(), LocationListener {
                 iconButton(R.drawable.ic_compartir, "Compartir") { share(item) },
                 iconButton(R.drawable.ic_mover, "Corregir posición") { relocate(item) }.apply { visibility = if (item.type == Type.POINT) View.VISIBLE else View.GONE },
                 iconButton(R.drawable.ic_borrar, "Borrar", R.color.bad) {
-                    confirm("¿Borrar «${item.name}»?", "No se puede deshacer.", "Borrar") { Store.delete(listOf(item)); Sync.schedule(this); refresh(); showIdle() }
+                    confirm("¿Borrar «${item.name}»?", "No se puede deshacer.", "Borrar") { Store.delete(listOf(item)); Sync.schedule(this); syncNow(); refresh(); showIdle() }
                 }
             ).apply { setGravity(Gravity.CENTER); layoutParams = lp(MATCH, WRAP, t = 4) }
         )
         map.selected = item.id
+        shown = item
         if (item.type == Type.POINT) map.flyTo(item.pts[0])
     }
 
@@ -503,7 +547,7 @@ class MainActivity : Activity(), LocationListener {
     private fun relocate(item: Item) {
         fun apply(p: LatLng, q: Precise?) {
             val moved = item.copy(pts = listOf(p), err = q?.err, alt = q?.alt, samples = q?.used ?: 0, updated = System.currentTimeMillis())
-            Store.save(listOf(moved)); Sync.schedule(this); refresh(); showItem(moved)
+            Store.save(listOf(moved)); Sync.schedule(this); syncNow(); refresh(); showItem(moved)
         }
         choose("Corregir la posición de «${item.name}»", listOf("Medir con GPS: estoy parado en el punto", "Llevarlo a donde está la mira")) {
             if (it == 0) capture("Quédate quieto sobre «${item.name}»", { showItem(item) }) { q -> apply(q.pos, q) }
@@ -626,7 +670,7 @@ class MainActivity : Activity(), LocationListener {
     override fun onActivityResult(req: Int, result: Int, data: Intent?) {
         if (req == REQ_MAP_FILE) { data?.data?.takeIf { result == RESULT_OK }?.let(::addMapFile); return }
         if (req == REQ_EDIT) Recorder.forget(this)
-        refresh()
+        refresh(); syncNow()
         val item = data?.getStringExtra("id")?.let { Store[it] }
         when {
             item != null -> { draftPts.clear(); focus(item) }

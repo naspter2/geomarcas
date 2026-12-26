@@ -73,7 +73,8 @@ object Sync {
             val body = JSONObject().put("clave", Store.key).put("campos", JSONArray(names))
                 // Los campos vacíos también se mandan, para que se borren en la hoja.
                 .put("puntos", JSONArray(batch.map { i -> JSONObject(names.associateWith { "" } + i.columns()) }))
-            if (team) body.put("desde", cursor)
+            // Se repiten los últimos dos minutos: si dos celulares escriben a la vez, no se pierde ningún cambio. Lo repetido se ignora.
+            if (team) body.put("desde", if (sent == 0 && cursor == Store.cursor) maxOf(0, cursor - 120_000) else cursor)
             val answer = Http.post(Store.url, body.toString())
             if (answer == "LOGIN") return SyncResult(false, "El script pide iniciar sesión: publícalo con acceso para cualquier persona, sin pedir cuenta de Google")
             val json = try { JSONObject(answer) } catch (e: JSONException) {
@@ -84,7 +85,7 @@ object Sync {
             sent += batch.size
             var more = false
             json.optJSONArray("puntos")?.takeIf { team }?.let { rows ->
-                cursor = json.getLong("cursor")
+                cursor = maxOf(cursor, json.getLong("cursor"))
                 more = json.optBoolean("mas")
                 val next = cursor
                 val changes = List(rows.length()) { rows.getJSONObject(it) }.mapNotNull(::remote)
@@ -103,7 +104,7 @@ object Sync {
         return Remote(id, time, itemFrom(row) ?: return null)
     }
 
-    fun isScriptUrl(s: String) = s.startsWith("https://script.google.com/") && s.endsWith("/exec")
+    fun isScriptUrl(s: String) = s.endsWith("/exec") && (s.startsWith("https://script.google.com/") || Store.debug && s.startsWith("http://10.0.2.2:"))
 
     /** Deja programada la subida: Android la lanza cuando haya internet, aunque la app esté cerrada. */
     fun schedule(ctx: Context) {

@@ -3,6 +3,7 @@ package co.diro.geomarcas
 import android.app.Application
 import android.content.ContentValues
 import android.content.Context
+import android.content.pm.ApplicationInfo
 import android.content.SharedPreferences
 import android.database.sqlite.SQLiteDatabase
 import android.database.sqlite.SQLiteOpenHelper
@@ -15,6 +16,7 @@ class Remote(val id: String, val updated: Long, val item: Item?)
 class App : Application() {
     override fun onCreate() {
         super.onCreate()
+        Store.debug = applicationInfo.flags and ApplicationInfo.FLAG_DEBUGGABLE != 0
         Store.open(this)
         Icons.open(this)
     }
@@ -26,6 +28,11 @@ object Store {
         private set
     private lateinit var db: SQLiteDatabase
     private lateinit var photos: File
+    /** Solo en las compilaciones de prueba: deja conectarse a una hoja simulada. */
+    var debug = false
+    /** Lo último que llegó de otro celular o de la hoja. */
+    var news: Item? = null
+        private set
     /** Avisa a la pantalla abierta que llegaron puntos del equipo. */
     var onRemote: () -> Unit = {}
     val items = ArrayList<Item>()
@@ -80,6 +87,7 @@ object Store {
 
     /** Aplica lo que vino del Google Sheet. Gana siempre la versión más nueva. */
     fun receive(changes: List<Remote>, cursor: Long) {
+        var applied = false
         db.beginTransaction()
         try {
             for (r in changes) {
@@ -88,6 +96,7 @@ object Store {
                 // Borrado aquí y todavía sin subir: no debe revivir.
                 val gone = db.rawQuery("SELECT 1 FROM items WHERE id=? AND deleted=1 AND updated>=?", arrayOf(r.id, r.updated.toString())).use { it.count > 0 }
                 if (gone) continue
+                applied = true
                 items.removeAll { it.id == r.id }
                 if (r.item == null) {
                     db.delete("items", "id=?", arrayOf(r.id))
@@ -96,12 +105,13 @@ object Store {
                     val item = r.item.copy(photos = local?.photos ?: emptyList())
                     write(item, pending = false)
                     items += item
+                    news = item
                 }
             }
             db.setTransactionSuccessful()
         } finally { db.endTransaction() }
         this.cursor = cursor
-        if (changes.isNotEmpty()) onRemote()
+        if (applied) onRemote()
     }
 
     fun pending(limit: Int): List<Item> =

@@ -35,6 +35,14 @@ En **Ajustes > Configurar otro celular > Compartir** se manda un mensaje por Wha
 - Puedes agregar columnas y cambiarlas de orden. No cambies los nombres de las que crea la app.
 - Las fotos no suben a la hoja: salen en el KMZ.
 
+## Revisar una HT en vivo
+1. El inspector crea una carpeta para la habilitación, por ejemplo `HT 5501`, y va guardando postes, transformador y tramos ahí. La app recuerda la última carpeta.
+2. Cada punto sube al Google Sheet al guardarlo, si hay señal.
+3. Quien revisa abre GeoMarcas con **Ver los puntos de todo el equipo** activado. Los puntos nuevos aparecen solos, cada 30 segundos, y arriba sale cuál llegó y de quién.
+4. Si corriges un punto, el cambio le llega al inspector.
+
+No se envía la ubicación del inspector: solo los puntos que él guarda.
+
 ## Datos de cada punto
 El formulario muestra los campos según el icono: un poste pide altura y equipos; un transformador, MT, kVA y fases; un usuario, medidor y NIC.
 
