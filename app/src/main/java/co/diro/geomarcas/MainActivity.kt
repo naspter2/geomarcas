@@ -596,6 +596,7 @@ class MainActivity : Activity(), LocationListener {
     private fun showItem(item: Item) {
         val info = column()
         fun line(s: String, color: Int = R.color.muted) = info.addView(text(s, 14f, color).apply { setPadding(0, dp(2), 0, dp(2)) })
+        Icons.label(item).let { if (it.isNotEmpty()) info.addView(text(it, 15f, R.color.accent, bold = true)) }
         if (item.folder.isNotBlank()) line(item.folder)
         if (item.type == Type.POINT) {
             info.addView(text(formatCoords(item.pts[0], Store.format), 16f).apply { minHeight = dp(40); gravity = Gravity.CENTER_VERTICAL; setOnClickListener { copy(text.toString()) } })

@@ -135,7 +135,7 @@ if find('Capacidad kVA', wait=0): raise SystemExit('Un poste sin transformador n
 x, y = center(scroll('Equipos en el poste', up=True, exact=True)); sh(f'input tap {x} {y + 110}'); need('Pararrayos'); tap('Transformador', exact=True); tap('Pararrayos', exact=True); shot('05b-equipos'); tap('Listo', exact=True)
 scroll('Capacidad kVA'); shot('05c-datos-transformador'); scroll('Icono Poste con transformador, elegido', up=True); scroll('Buscar entre')
 tap('Buscar entre'); need('Elige un icono'); write('Buscar: poste', 'poste'); shot('06-buscar-icono'); tap('Poste con transformador')
-tap('Guardar', exact=True); need('Error estimado'); time.sleep(3); shot('07-punto')
+tap('Guardar', exact=True); need('Error estimado'); need('Poste con transformador', exact=True); time.sleep(3); shot('07-punto')
 tap('Cerrar', exact=True)
 
 # Segundo poste a 44 m, y medida de marcador a marcador
@@ -197,10 +197,12 @@ for kind, ext in (('KMZ con fotos', 'kmz'), ('KML (Google', 'kml'), ('CSV para E
     tap('Continuar', exact=True); need('Guardar en el celular'); shot('20-exportar-' + ext)
     name = sh(f'run-as {PKG} ls cache/export').strip(); print('Archivo:', name)
     if 'Pedro Ruiz' not in name: raise SystemExit('Falta el inspector en el nombre del archivo')
-    data = adb('exec-out', 'run-as', PKG, 'cat', f"'cache/export/{name}'", binary=True)
+    # El nombre lleva espacios: el comodín evita las comillas entre adb, el shell y run-as.
+    data = subprocess.run(['adb', 'shell', '-T', 'run-as', PKG, 'sh'], input=b'cat cache/export/*\n', capture_output=True, timeout=120).stdout
     open(f'capturas/{name}', 'wb').write(data)
     if ext == 'kmz':
         z = zipfile.ZipFile(io.BytesIO(data)); print('KMZ:', z.namelist()); assert z.testzip() is None and z.namelist()[0] == 'doc.kml' and any(n.startswith('files/pin_') for n in z.namelist())
+        doc = z.read('doc.kml').decode(); assert 'Poste con transformador' in doc and 'MT 4321 · Pedro Ruiz' in doc
     if ext == 'csv': print(data.decode('utf-8-sig'))
     sh('input keyevent 4'); time.sleep(1)
 sh('input keyevent 4'); time.sleep(1)

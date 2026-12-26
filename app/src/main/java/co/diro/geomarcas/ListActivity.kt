@@ -278,8 +278,8 @@ class ListActivity : Activity() {
         thread {
             exportDir(this).listFiles()?.forEach { it.delete() }
             when (f) {
-                0 -> file.outputStream().use { out -> writeKmz(out, items, title.replace("_", " · "), ::pinPng) { name -> File(photosDir(this), name).takeIf { it.exists() }?.inputStream() } }
-                1 -> file.writeText(toKml(items, title = title.replace("_", " · ")))
+                0 -> file.outputStream().use { out -> writeKmz(out, items, title.replace("_", " · "), Icons::label, ::pinPng) { name -> File(photosDir(this), name).takeIf { it.exists() }?.inputStream() } }
+                1 -> file.writeText(toKml(items, title = title.replace("_", " · "), kind = Icons::label))
                 else -> file.writeText(toCsv(items, excel = f == 2))
             }
             val earth = if (f < 2) listOf("Abrir en Google Earth") else emptyList()

@@ -146,11 +146,11 @@ private fun balloon(it: Item, photos: Boolean) = buildString {
     if (photos) it.photos.forEach { p -> append("<p><img src=\"files/").append(p).append("\" width=\"420\"></p>") }
 }
 
-/** [kmz]: los pines y las fotos van dentro del archivo, en files/. */
-fun toKml(items: List<Item>, kmz: Boolean = false, title: String = "GeoMarcas"): String = buildString {
+/** [kmz]: los pines y las fotos van dentro del archivo, en files/. [kind]: nombre del icono de cada punto, o vacío. */
+fun toKml(items: List<Item>, kmz: Boolean = false, title: String = "GeoMarcas", kind: (Item) -> String = { "" }): String = buildString {
     append("<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<kml xmlns=\"http://www.opengis.net/kml/2.2\">\n<Document><name>").append(xml(title)).append("</name>\n")
     fun folder(path: String, inside: List<Item>) {
-        inside.filter { it.folder == path }.forEach { placemark(it, kmz) }
+        inside.filter { it.folder == path }.forEach { placemark(it, kmz, kind(it)) }
         val prefix = if (path.isEmpty()) "" else "$path/"
         for ((name, list) in inside.filter { it.folder != path }.groupBy { it.folder.removePrefix(prefix).substringBefore('/') }) {
             append("<Folder><name>").append(xml(name)).append("</name>\n")
@@ -162,7 +162,7 @@ fun toKml(items: List<Item>, kmz: Boolean = false, title: String = "GeoMarcas"):
     append("</Document></kml>\n")
 }
 
-private fun StringBuilder.placemark(it: Item, kmz: Boolean) {
+private fun StringBuilder.placemark(it: Item, kmz: Boolean, kind: String) {
     val powerLine = it.type == Type.LINE && !it.isRoute
     append("<Placemark><name>").append(xml(it.name + if (powerLine) " · " + formatLength(it.length) else "")).append("</name><description>").append(xml(balloon(it, kmz))).append("</description>")
     append("<Style><IconStyle>")
@@ -174,7 +174,10 @@ private fun StringBuilder.placemark(it: Item, kmz: Boolean) {
     if (!powerLine) append("<hotSpot x=\"0.5\" y=\"0\" xunits=\"fraction\" yunits=\"fraction\"/>")
     append("</IconStyle>")
     append("<LineStyle><color>").append(kmlColor(it.color)).append("</color><width>3</width></LineStyle>")
-    append("<PolyStyle><color>").append(kmlColor(it.color, 70)).append("</color></PolyStyle></Style><ExtendedData>")
+    append("<PolyStyle><color>").append(kmlColor(it.color, 70)).append("</color></PolyStyle>")
+    // El nombre del icono va a la derecha del título.
+    if (kind.isNotEmpty()) append("<BalloonStyle><text>").append(xml("<table width=\"100%\"><tr><td><b><font size=\"+1\">$[name]</font></b></td><td align=\"right\"><b>${xml(kind)}</b></td></tr></table><br>$[description]<br>$[geDirections]")).append("</text></BalloonStyle>")
+    append("</Style><ExtendedData>")
     // Con estos datos la app reconstruye el punto completo al importarlo.
     for ((k, v) in it.columns() + if (kmz) mapOf(PHOTO_FILES to it.photos.joinToString(";")) else emptyMap()) {
         if (k in NOT_IN_KML || v == null || v == "") continue
@@ -193,11 +196,11 @@ private fun StringBuilder.placemark(it: Item, kmz: Boolean) {
 }
 
 /** KMZ para Google Earth. [pin] dibuja el pin en PNG y [photo] abre una foto, o null si ya no existe. */
-fun writeKmz(out: OutputStream, items: List<Item>, title: String = "GeoMarcas", pin: (Item) -> ByteArray, photo: (String) -> InputStream?) {
+fun writeKmz(out: OutputStream, items: List<Item>, title: String = "GeoMarcas", kind: (Item) -> String = { "" }, pin: (Item) -> ByteArray, photo: (String) -> InputStream?) {
     ZipOutputStream(out).use { z ->
         fun entry(name: String, write: () -> Unit) { z.putNextEntry(ZipEntry(name)); write(); z.closeEntry() }
         // Google Earth abre el primer .kml que encuentre.
-        entry("doc.kml") { z.write(toKml(items, kmz = true, title).toByteArray()) }
+        entry("doc.kml") { z.write(toKml(items, kmz = true, title, kind).toByteArray()) }
         items.filter { it.type == Type.POINT }.distinctBy(::pinFile).forEach { i -> entry(pinFile(i)) { z.write(pin(i)) } }
         items.flatMap { it.photos }.distinct().forEach { name -> photo(name)?.use { input -> entry("files/$name") { input.copyTo(z) } } }
     }

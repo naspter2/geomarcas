@@ -90,7 +90,9 @@ fun main() {
     extractPhotos(kmz.inputStream(), setOf("ab-1.jpg")) { n, i -> photo = n + String(i.readBytes()) }
     check(photo == "ab-1.jpgab-1.jpg") { photo }
     check(itemFrom(mapOf("latitud" to "1", "longitud" to "1", PHOTO_FILES to "../x.jpg;/etc/a.jpg;b.jpg"))!!.photos == listOf("b.jpg"))
-    java.io.File("/tmp/prueba.kml").takeIf { System.getenv("GUARDAR_KML") != null }?.writeText(toKml(items, kmz = true))
+    val named = toKml(items, kmz = true, kind = { if (it.type == Type.POINT) "Poste & trafo" else "" })
+    check("&lt;b&gt;Poste &amp;amp; trafo&lt;/b&gt;" in named && named.split("<BalloonStyle>").size - 1 == items.count { it.type == Type.POINT }); same(fromKml(named.toByteArray()), "KML con nombre del icono")
+    java.io.File("/tmp/prueba.kml").takeIf { System.getenv("GUARDAR_KML") != null }?.writeText(named)
 
     // Carpetas
     check(ancestors("A/B/C") == listOf("A", "A/B", "A/B/C") && cleanFolder(" A / /B/ ") == "A/B")

@@ -91,8 +91,8 @@ object Icons {
             "luminaria" to "Luminaria", "camara-subterranea" to "Cámara subterránea"
         ),
         "Transformadores" to listOf(
-            "transformador" to "Transformador", "transformador-monofasico" to "Monofásico", "transformador-trifasico" to "Trifásico", "banco-transformadores" to "Banco de transformadores",
-            "transformador-pedestal" to "Tipo pedestal", "subestacion" to "Subestación", "regulador-tension" to "Regulador de tensión"
+            "transformador" to "Transformador", "transformador-monofasico" to "Transformador monofásico", "transformador-trifasico" to "Transformador trifásico", "banco-transformadores" to "Banco de transformadores",
+            "transformador-pedestal" to "Transformador pedestal", "subestacion" to "Subestación", "regulador-tension" to "Regulador de tensión"
         ),
         "Protecciones y maniobra" to listOf(
             "cortacircuito" to "Cortacircuito (cañuela)", "pararrayos" to "Pararrayos (DPS)", "reconectador" to "Reconectador", "seccionador" to "Seccionador",
@@ -126,6 +126,8 @@ object Icons {
         )
     )
     val LABELS: Map<String, String> = GROUPS.values.flatten().toMap()
+    /** "Poste de madera"; vacío si es uno de los del catálogo en inglés o no es un punto. */
+    fun label(it: Item): String = LABELS[it.icon].orEmpty().takeIf { _ -> it.type == Type.POINT }.orEmpty()
     private val GROUP_OF = GROUPS.flatMap { (g, l) -> l.map { it.first to g } }.toMap()
     fun groupOf(icon: String): String? = GROUP_OF[icon]
 }
