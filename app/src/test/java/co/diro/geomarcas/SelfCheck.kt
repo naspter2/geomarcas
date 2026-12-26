@@ -1,0 +1,118 @@
+package co.diro.geomarcas
+
+import org.json.JSONObject
+import java.util.Random
+import kotlin.math.abs
+
+/** Pruebas sin dependencias: `main` falla con una excepción si algo está mal. */
+fun main() {
+    fun near(a: Double, b: Double, tol: Double, what: String) = check(abs(a - b) <= tol) { "$what: $a, se esperaba $b" }
+    val v = LatLng(10.4631, -73.2532)
+
+    // Distancias contra valores WGS84 conocidos: 1' de latitud en el ecuador = 1842,90 m; 1° de longitud = 111319,49 m.
+    near(distance(LatLng(-1 / 120.0, 0.0), LatLng(1 / 120.0, 0.0)), 1842.90, 0.05, "minuto de latitud")
+    near(distance(LatLng(0.0, 0.0), LatLng(0.0, 0.5)) * 2, 111319.49, 0.1, "grado de longitud")
+    near(distance(LatLng(4.711, -74.0721), LatLng(10.4631, -73.2532)), 642_531.6, 100.0, "Bogotá-Valledupar") // GeographicLib
+    near(distance(v, LatLng(10.4731, -73.2432)), 1556.290, 0.005, "1,5 km en Valledupar")
+    val (mLat, mLng) = metersPerDegree(v.lat)
+    fun off(dx: Double, dy: Double) = LatLng(v.lat + dy / mLat, v.lng + dx / mLng)
+    val square = listOf(v, off(100.0, 0.0), off(100.0, 100.0), off(0.0, 100.0))
+    near(polygonArea(square), 10_000.0, 1.0, "área")
+    near(pathLength(square, true), 400.0, 0.05, "perímetro")
+    near(polygonArea(circlePoints(v, 50.0, 720)), Math.PI * 2500, 1.0, "círculo")
+    near(yToLat(latToY(v.lat)), v.lat, 1e-10, "mercator lat"); near(xToLng(lngToX(v.lng)), v.lng, 1e-10, "mercator lng")
+
+    // Promedio: 60 lecturas con ruido de 3 m, 8 iniciales malas (30 m) y 3 saltos de 80 m.
+    val r = Random(7)
+    fun fix(dx: Double, dy: Double, acc: Double, sp: Double = 0.1) = off(dx, dy).let { Fix(it.lat, it.lng, acc, 170 + r.nextGaussian(), sp) }
+    val fixes = List(8) { fix(25.0, 25.0, 30.0) } + List(60) { fix(r.nextGaussian() * 2, r.nextGaussian() * 2, 3.8 + r.nextDouble()) } + List(3) { fix(80.0, -10.0, 4.0) }
+    val p = average(fixes)!!
+    check(distance(p.pos, v) < 0.8) { "promedio a ${distance(p.pos, v)} m" }
+    check(p.discarded >= 11 && p.used >= 50) { "usadas ${p.used}, botadas ${p.discarded}" }
+    check(p.err in 3.5..5.0) { "el error no puede prometer más que el chip: ${p.err}" }
+    check(!p.moving && average(fixes + List(5) { fix(0.0, 0.0, 4.0, 1.6) })!!.moving)
+    check(average(emptyList()) == null && average(listOf(Fix(1.0, 1.0, 0.0, null, 0.0))) == null)
+    average(listOf(Fix(1.0, 2.0, 5.0, null, 0.0)))!!.let { check(it.pos == LatLng(1.0, 2.0) && it.alt == null && it.err == 5.0) }
+    // Promediar no arregla un sesgo común a todas las lecturas: el error informado debe seguir cubriéndolo.
+    average(List(60) { fix(4.0, 0.0, 4.5) })!!.let { check(it.err >= distance(it.pos, v)) }
+
+    // Coordenadas
+    check(formatCoords(v, 0) == "10.463100, -73.253200")
+    check(formatCoords(v, 2) == "10° 27' 47.16\" N, 73° 15' 11.52\" W") { formatCoords(v, 2) }
+    check(formatCoords(LatLng(9.99999999, -0.99999999), 2) == "10° 00' 00.00\" N, 1° 00' 00.00\" W") { formatCoords(LatLng(9.99999999, -0.99999999), 2) }
+    for (s in listOf("10.4631, -73.2532", "10.4631 -73.2532", "10,4631; -73,2532", "10,4631, -73,2532", formatCoords(v, 1), formatCoords(v, 2), "10°27'47.16\"N 73°15'11.52\"O"))
+        parseCoords(s).let { check(it != null && distance(it, v) < 0.3) { "$s -> $it" } }
+    for (s in listOf("Valledupar", "calle 16 9-30", "95.0, 10.0", "10.46", "", "10°N 20°N")) check(parseCoords(s) == null) { s }
+
+    // Ida y vuelta
+    val t = 1_766_700_000_000L
+    val items = listOf(
+        Item(id = "a", title = "Poste \"7\"; ñandú, <b>&", desc = "línea 1\nlínea 2", folder = "Zona/Norte", color = COLORS[4], icon = "sign-pole", pts = listOf(v),
+            alt = 169.5, err = 3.8, samples = 30, fields = mapOf("Medidor" to "00123", "Nota" to "=HYPERLINK(1)", "Tel" to "+57 300 1"), author = "Juan", photos = listOf("ab-1.jpg"), created = t, updated = t),
+        Item(id = "b", type = Type.POLYGON, title = "Lote", pts = square, created = t, updated = t),
+        Item(id = "c", type = Type.LINE, title = "Red", folder = "Zona", pts = square.take(3), created = t, updated = t),
+        Item(id = "d", type = Type.CIRCLE, title = "Radio", pts = listOf(v), radius = 50.0, created = t, updated = t)
+    )
+    fun same(back: Imported, what: String) {
+        check(back.skipped == 0 && back.items.size == 4) { "$what: ${back.items.size} elementos, ${back.skipped} omitidos" }
+        val m = back.items.associateBy { it.id }
+        for (o in items) {
+            val n = m.getValue(o.id)
+            check(n.copy(pts = o.pts, photos = o.photos) == o) { "$what cambió:\n$o\n$n" }
+            check(n.pts.size == o.pts.size && n.pts.zip(o.pts).all { (x, y) -> distance(x, y) < 0.05 }) { "$what movió los puntos de ${o.id}" }
+        }
+    }
+    same(fromCsv(toCsv(items, true)), "CSV Excel"); same(fromCsv(toCsv(items, false)), "CSV estándar"); same(fromKml(toKml(items).toByteArray()), "KML")
+    for (o in items) Item.fromJson(JSONObject(o.toJson().toString())).let { check(it == o.copy(pts = it.pts) && it.pts.size == o.pts.size) { "JSON $it" } }
+    check("'=HYPERLINK" in toCsv(items, true) && "\"10,4631\";\"-73,2532\"" in toCsv(items, true)) { toCsv(items, true) }
+
+    // Archivos ajenos
+    val other = fromCsv("Name,Latitude,Longitude,NIC\nCasa,10.1,-73.1,555\nMala,abc,1,\nFuera,99,1,\n")
+    check(other.items.size == 1 && other.skipped == 2 && other.items[0].fields == mapOf("NIC" to "555") && other.items[0].title == "Casa")
+    check(runCatching { fromCsv("a,b\n1,2\n") }.exceptionOrNull() is IllegalArgumentException)
+    val g = fromKml("""<?xml version="1.0"?><kml><Document><Style id="s"><IconStyle><color>ff0000ff</color></IconStyle></Style><StyleMap id="m"><Pair><key>normal</key><styleUrl>#s</styleUrl></Pair></StyleMap>
+        <Folder><name>A</name><Folder><name>B</name><Placemark><name>X</name><styleUrl>#m</styleUrl><MultiGeometry><Point><coordinates>-73.1,10.1,0</coordinates></Point><LineString><coordinates>-73.1,10.1,0 -73.2,10.2,0</coordinates></LineString></MultiGeometry></Placemark></Folder></Folder>
+        <Placemark><name>vacío</name></Placemark></Document></kml>""".toByteArray())
+    check(g.items.size == 2 && g.skipped == 1 && g.items[0].folder == "A/B" && hex(g.items[0].color) == "#FF0000" && g.items[0].id != g.items[1].id) { g.items }
+    // KMZ: pines y fotos adentro, y de vuelta en la app sin perder nada
+    val kmz = java.io.ByteArrayOutputStream().also { writeKmz(it, items, { byteArrayOf(1) }) { n -> n.byteInputStream() } }.toByteArray()
+    val names = java.util.zip.ZipInputStream(kmz.inputStream()).use { z -> generateSequence { z.nextEntry }.map { it.name }.toList() }
+    check(names == listOf("doc.kml", "files/pin_2457C5_sign-pole.png", "files/ab-1.jpg")) { names }
+    fromKml(kmz).let { back -> same(back, "KMZ"); check(back.items.single { it.id == "a" }.photos == listOf("ab-1.jpg")) }
+    var photo = ""
+    extractPhotos(kmz.inputStream(), setOf("ab-1.jpg")) { n, i -> photo = n + String(i.readBytes()) }
+    check(photo == "ab-1.jpgab-1.jpg") { photo }
+    check(itemFrom(mapOf("latitud" to "1", "longitud" to "1", PHOTO_FILES to "../x.jpg;/etc/a.jpg;b.jpg"))!!.photos == listOf("b.jpg"))
+    java.io.File("/tmp/prueba.kml").takeIf { System.getenv("GUARDAR_KML") != null }?.writeText(toKml(items, kmz = true))
+
+    // Carpetas
+    check(ancestors("A/B/C") == listOf("A", "A/B", "A/B/C") && cleanFolder(" A / /B/ ") == "A/B")
+    items[0].let { check(it.isIn("Zona") && it.isIn("Zona/Norte") && !it.isIn("Zon") && !it.isIn("") && items[1].isIn("")) }
+    check(items[0].moved("Zona", "Sur/Vieja").folder == "Sur/Vieja/Norte" && items[0].moved("Zona/Norte", "").folder == "")
+
+    // Duplicados: sobra el más viejo; a 5 m ya es otro sitio
+    val twin = items[0].copy(id = "a2", pts = listOf(off(1.0, 1.0)), updated = t + 5000)
+    check(duplicates(items + twin, setOf(Same.PLACE)).map { it.id } == listOf("a"))
+    check(duplicates(items + twin.copy(pts = listOf(off(5.0, 0.0))), setOf(Same.PLACE)).isEmpty())
+    check(duplicates(items + twin.copy(title = "otro"), setOf(Same.PLACE, Same.TITLE)).isEmpty())
+
+    // Ruta: 1 km recto a 10 m/s, luego 5 min parado con ruido, un salto de 3 km y lecturas malas
+    val track = Track()
+    for (i in 0..100) track.add(off(i * 10.0, r.nextGaussian()), 4.0, 100.0 + i / 10.0, 10.0, t + i * 1000L)
+    for (i in 1..300) track.add(off(1000 + r.nextGaussian() * 1.2, r.nextGaussian() * 1.2), 5.0, 110.0, 0.2, t + 100_000 + i * 1000L)
+    check(!track.add(off(4000.0, 0.0), 5.0, 110.0, 10.0, t + 401_000) && !track.add(off(1100.0, 0.0), 60.0, 110.0, 10.0, t + 402_000))
+    near(track.meters, 1000.0, 25.0, "ruta"); near(track.maxSpeed, 10.0, 0.01, "velocidad máxima"); near(track.climb, 10.0, 0.01, "altura")
+    check(track.stats()["Duración"] == "0:06:41") { track.stats() }
+
+    // Una ruta larga cabe en una celda y casi no cambia de largo
+    val long = List(6000) { off(it * 5.0, 300 * Math.sin(it / 60.0) + r.nextGaussian()) }
+    val short = simplify(long, MAX_CELL_POINTS)
+    check(short.size in 200..MAX_CELL_POINTS && short.first() == long.first() && short.last() == long.last() && encodePts(short).length < 32_767) { short.size }
+    check(long.all { p -> short.zipWithNext().any { (a, b) -> distance(a, p) + distance(p, b) - distance(a, b) < 6 } })
+    check(simplify(square, 1300) === square)
+
+    val defs = listOf(Field("Tensión", FieldType.CHOICE, listOf("13,2 kV", "34,5 kV")), Field("Tel", FieldType.PHONE))
+    check(decodeFields(encodeFields(defs)) == defs && decodeFields("").isEmpty())
+    check(fromKml("<kml><Placemark><name>Z</name><description>&lt;p&gt;Hola&lt;br&gt;mundo&lt;/p&gt;</description><Point><coordinates>-73,10</coordinates></Point></Placemark></kml>".toByteArray()).items[0].desc == "Hola\nmundo")
+    println("OK: todas las pruebas pasaron")
+}

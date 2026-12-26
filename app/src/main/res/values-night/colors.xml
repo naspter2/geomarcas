@@ -1,0 +1,12 @@
+<resources>
+    <color name="panel">#151C23</color>
+    <color name="ground">#0E1419</color>
+    <color name="ink">#EAF0F4</color>
+    <color name="muted">#A3B0BC</color>
+    <color name="line">#33404C</color>
+    <color name="accent">#FF8A5C</color>
+    <color name="on_accent">#2A0E03</color>
+    <color name="good">#62C794</color>
+    <color name="warn">#E3AE4A</color>
+    <color name="bad">#FF8A80</color>
+</resources>

@@ -1,0 +1,611 @@
+package co.diro.geomarcas
+
+import android.Manifest
+import android.app.Activity
+import android.app.AlertDialog
+import android.content.ActivityNotFoundException
+import android.content.ClipData
+import android.content.ClipboardManager
+import android.content.Context
+import android.content.Intent
+import android.content.pm.PackageManager
+import android.graphics.Typeface
+import android.location.Geocoder
+import android.location.Location
+import android.location.LocationListener
+import android.location.LocationManager
+import android.net.Uri
+import android.os.Bundle
+import android.os.Handler
+import android.os.Looper
+import android.os.SystemClock
+import android.os.Vibrator
+import android.provider.Settings
+import android.text.InputType
+import android.view.Gravity
+import android.view.View
+import android.view.WindowManager
+import android.view.inputmethod.EditorInfo
+import android.widget.EditText
+import android.widget.FrameLayout
+import android.widget.HorizontalScrollView
+import android.widget.ImageView
+import android.widget.LinearLayout
+import android.widget.ProgressBar
+import android.widget.ScrollView
+import android.widget.TextView
+import java.io.File
+import java.io.IOException
+import java.util.Locale
+import kotlin.concurrent.thread
+
+private const val REQ_EDIT = 1
+private const val REQ_LIST = 2
+private const val REQ_SETTINGS = 3
+private const val REQ_MAP_FILE = 4
+
+class MainActivity : Activity(), LocationListener {
+    private enum class Mode { IDLE, ITEM, MEASURE, CAPTURE }
+
+    private lateinit var map: MapView
+    private lateinit var panel: LinearLayout
+    private lateinit var search: EditText
+    private lateinit var searchBar: View
+    private var layers = LAYERS
+    private var routeLine: TextView? = null
+    private var syncedAt = 0L
+    private lateinit var gps: LocationManager
+    private var mode = Mode.IDLE
+    private var last: Location? = null
+    private val firstRun = Store.camera.isEmpty()
+    private val clock = Handler(Looper.getMainLooper())
+
+    // Textos que se actualizan solos mientras el panel está abierto.
+    private var gpsLine: TextView? = null
+    private var centerLine: TextView? = null
+    private var measureLine: TextView? = null
+
+    private var draftType = Type.LINE
+    private val draftPts = ArrayList<LatLng>()
+
+    private val fixes = ArrayList<Fix>()
+    /** Qué hacer con el punto cuando termina la captura. */
+    private var onCaptured: (Precise) -> Unit = {}
+    /** A qué panel volver si se cancela. */
+    private var onCaptureCancelled: () -> Unit = {}
+    private var captureView: CaptureView? = null
+
+    override fun onCreate(state: Bundle?) {
+        super.onCreate(state)
+        gps = getSystemService(Context.LOCATION_SERVICE) as LocationManager
+        map = MapView(this).apply {
+            onMove = { centerLine?.text = centerText(); updateMeasure() }
+            onTap = { tapped -> search.hideKeyboard(); search.clearFocus(); if (mode == Mode.IDLE || mode == Mode.ITEM) { if (tapped != null) showItem(tapped) else if (mode == Mode.ITEM) showIdle() } }
+            onHold = { if (mode == Mode.IDLE || mode == Mode.ITEM) edit(newItem(Type.POINT, listOf(it))) }
+        }
+        val cam = Store.camera.split(' ').mapNotNull { it.toDoubleOrNull() }
+        if (cam.size == 3) map.jumpTo(LatLng(cam[0], cam[1]), cam[2]) else map.jumpTo(LatLng(5.5, -74.0), 5.5) // Colombia
+
+        search = input("Lugar, punto o coordenadas", type = InputType.TYPE_CLASS_TEXT).apply {
+            background = null; imeOptions = EditorInfo.IME_ACTION_SEARCH
+            setOnEditorActionListener { v, _, _ -> v.hideKeyboard(); v.clearFocus(); find(text.toString().trim()); true }
+        }
+        searchBar = row(
+            iconButton(R.drawable.ic_lista, "Lista de puntos") { startActivityForResult(Intent(this, ListActivity::class.java), REQ_LIST) },
+            search.apply { layoutParams = lp(0, WRAP, 1f) },
+            iconButton(R.drawable.ic_ajustes, "Ajustes") { startActivityForResult(Intent(this, SettingsActivity::class.java), REQ_SETTINGS) }
+        ).apply { background = box(R.color.panel, 12); elevation = dp(3).toFloat(); isFocusableInTouchMode = true }
+
+        fun tool(icon: Int, label: String, action: () -> Unit) = iconButton(icon, label) { action() }.apply {
+            background = pressable(box(R.color.panel, 12), 12); elevation = dp(3).toFloat(); layoutParams = lp(48, 48, t = 8)
+        }
+        val tools = column(
+            tool(R.drawable.ic_capas, "Cambiar mapa", ::pickLayer), tool(R.drawable.ic_ubicar, "Ir a mi ubicación", ::goToMe),
+            tool(R.drawable.ic_mas, "Acercar") { map.zoomBy(1.0) }, tool(R.drawable.ic_menos, "Alejar") { map.zoomBy(-1.0) }
+        ).apply { clipToPadding = false; clipChildren = false }
+
+        val stage = FrameLayout(this).apply {
+            addView(map)
+            addView(searchBar, at(MATCH, WRAP, Gravity.TOP, 10))
+            addView(tools, at(WRAP, WRAP, Gravity.TOP or Gravity.END, 10).apply { topMargin = dp(66) })
+        }
+        panel = column().apply { setPadding(dp(14), dp(12), dp(14), dp(14)) }
+        setContentView(column(stage.apply { layoutParams = lp(MATCH, 0, 1f) }, panel))
+
+        loadLayers()
+        refresh()
+        val saved = state?.getString("medida")
+        if (saved != null) { draftType = typeOf(state.getString("tipo")!!); draftPts += decodePts(saved); showMeasure() } else showIdle()
+
+        if (!hasPrecise()) askPermission()
+        Recorder.unsaved(this)?.let { t ->
+            AlertDialog.Builder(this).setTitle("Hay una ruta sin guardar").setMessage("La grabación se interrumpió con ${formatLength(t.meters)} y ${formatDuration(t.seconds)}.")
+                .setPositiveButton("Guardarla") { _, _ -> editRoute(t) }.setNegativeButton("Descartar") { _, _ -> Recorder.forget(this) }.setCancelable(false).show()
+        }
+    }
+
+    override fun onSaveInstanceState(out: Bundle) {
+        super.onSaveInstanceState(out)
+        if (mode == Mode.MEASURE) { out.putString("medida", encodePts(draftPts)); out.putString("tipo", draftType.key) }
+    }
+
+    override fun onResume() {
+        super.onResume()
+        startGps()
+        clock.post(tick)
+        Store.onRemote = { refresh(); if (mode == Mode.IDLE) showIdle() }
+        Recorder.onUpdate = { map.invalidate() }
+        // Al abrir la app se sube lo pendiente y se trae lo del equipo, máximo una vez por minuto.
+        if (Store.url.isNotBlank() && SystemClock.elapsedRealtime() - syncedAt > 60_000) { syncedAt = SystemClock.elapsedRealtime(); thread { Sync.run() } }
+    }
+
+    override fun onPause() {
+        super.onPause()
+        gps.removeUpdates(this)
+        clock.removeCallbacks(tick)
+        Store.onRemote = {}; Recorder.onUpdate = {}
+        map.center.let { Store.camera = "${it.lat} ${it.lng} ${map.zoom}" }
+        if (mode == Mode.CAPTURE) { toast("Medición cancelada: la app dejó de estar en pantalla"); onCaptureCancelled() }
+    }
+
+    override fun onBackPressed() {
+        when (mode) {
+            Mode.IDLE -> super.onBackPressed()
+            Mode.MEASURE -> if (draftPts.size > 1) confirm("¿Descartar la medida?", "Se pierden los ${draftPts.size} puntos marcados.", "Descartar", ::showIdle) else showIdle()
+            Mode.CAPTURE -> onCaptureCancelled()
+            Mode.ITEM -> showIdle()
+        }
+    }
+
+    private fun refresh() {
+        val hidden = Store.items.map { it.folder }.distinct().filter(Store::isHidden).toSet()
+        map.items = Store.items.filter { it.folder !in hidden }
+    }
+
+    // ---------- GPS ----------
+
+    private fun hasPrecise() = checkSelfPermission(Manifest.permission.ACCESS_FINE_LOCATION) == PackageManager.PERMISSION_GRANTED
+
+    private fun askPermission() = requestPermissions(arrayOf(Manifest.permission.ACCESS_FINE_LOCATION, Manifest.permission.ACCESS_COARSE_LOCATION), 1)
+
+    override fun onRequestPermissionsResult(code: Int, names: Array<String>, results: IntArray) {
+        if (hasPrecise()) startGps()
+        else if (results.isNotEmpty()) AlertDialog.Builder(this).setTitle("Falta la ubicación precisa")
+            .setMessage("Sin el permiso de ubicación «precisa», Android entrega una zona aproximada de unos kilómetros y los puntos no sirven. Actívalo en Permisos > Ubicación > Usar ubicación precisa.")
+            .setPositiveButton("Abrir permisos") { _, _ -> startActivity(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:$packageName"))) }
+            .setNegativeButton("Ahora no", null).show()
+        updateGpsLine()
+    }
+
+    private fun startGps() {
+        if (!hasPrecise()) return
+        if (LocationManager.GPS_PROVIDER !in gps.allProviders) return
+        // Solo satélites: la ubicación mezclada con WiFi y antenas puede saltar decenas de metros sin avisar.
+        gps.requestLocationUpdates(LocationManager.GPS_PROVIDER, 1000L, 0f, this)
+        if (last == null) gps.getLastKnownLocation(LocationManager.GPS_PROVIDER)?.let { map.me = LatLng(it.latitude, it.longitude); map.meError = it.accuracy.toDouble(); map.invalidate() }
+    }
+
+    private val tick = object : Runnable {
+        override fun run() { updateGpsLine(); updateRoute(); clock.postDelayed(this, 1000) }
+    }
+
+    private fun ageSeconds() = last?.let { (SystemClock.elapsedRealtimeNanos() - it.elapsedRealtimeNanos) / 1_000_000_000 } ?: Long.MAX_VALUE
+
+    override fun onLocationChanged(l: Location) {
+        val first = last == null
+        last = l
+        map.me = LatLng(l.latitude, l.longitude); map.meError = l.accuracy.toDouble(); map.invalidate()
+        if (first && firstRun) map.flyTo(map.me!!, 17.0)
+        if (mode == Mode.CAPTURE && !l.isFromMockProvider && l.hasAccuracy()) {
+            fixes += Fix(l.latitude, l.longitude, l.accuracy.toDouble(), if (l.hasAltitude()) l.altitude else null, if (l.hasSpeed()) l.speed.toDouble() else 0.0)
+            updateCapture()
+        }
+        updateGpsLine()
+    }
+
+    override fun onStatusChanged(provider: String?, status: Int, extras: Bundle?) = Unit
+    override fun onProviderEnabled(provider: String) = updateGpsLine()
+    override fun onProviderDisabled(provider: String) = updateGpsLine()
+
+    private fun updateGpsLine() {
+        val v = gpsLine ?: return
+        val l = last
+        val (s, color) = when {
+            !hasPrecise() -> "Falta el permiso de ubicación precisa. Toca aquí" to R.color.bad
+            !gps.isProviderEnabled(LocationManager.GPS_PROVIDER) -> "El GPS está apagado. Toca aquí para encenderlo" to R.color.bad
+            l == null || ageSeconds() > 10 -> "Buscando satélites. Sal a cielo abierto…" to R.color.muted
+            l.isFromMockProvider -> "Ubicación simulada por otra app: no se usa para medir" to R.color.bad
+            else -> {
+                val sats = l.extras?.getInt("satellites") ?: 0
+                "GPS ${meters(l.accuracy.toDouble())} · ${qualityWord(l.accuracy.toDouble())}" + (if (sats > 0) " · $sats satélites" else "") to qualityColor(l.accuracy.toDouble())
+            }
+        }
+        v.text = "●  $s"
+        v.setTextColor(getColor(color))
+    }
+
+    private fun gpsTapped() {
+        if (!hasPrecise()) askPermission()
+        else if (!gps.isProviderEnabled(LocationManager.GPS_PROVIDER)) startActivity(Intent(Settings.ACTION_LOCATION_SOURCE_SETTINGS))
+    }
+
+    private fun gpsReady(): Boolean {
+        val ok = hasPrecise() && gps.isProviderEnabled(LocationManager.GPS_PROVIDER)
+        if (!ok) gpsTapped()
+        return ok
+    }
+
+    private fun goToMe() {
+        if (!gpsReady()) return
+        map.me?.let { map.flyTo(it, maxOf(map.zoom, 17.5)) } ?: toast("Todavía no hay señal de GPS")
+    }
+
+    // ---------- Paneles ----------
+
+    private fun open(m: Mode, vararg views: View) {
+        mode = m
+        gpsLine = null; centerLine = null; measureLine = null; captureView = null; routeLine = null
+        // Midiendo o capturando no se puede salir a la lista: se perdería lo que va.
+        searchBar.visibility = if (m == Mode.IDLE || m == Mode.ITEM) View.VISIBLE else View.GONE
+        if (m != Mode.ITEM) map.selected = null
+        if (m != Mode.MEASURE) map.draft = null
+        if (m == Mode.CAPTURE) window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON) else window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+        panel.removeAllViews()
+        views.forEach(panel::addView)
+    }
+
+    private fun gpsStatus() = text("", 14f, bold = true).apply {
+        minHeight = dp(32); gravity = Gravity.CENTER_VERTICAL
+        setOnClickListener { gpsTapped() }
+    }
+
+    private fun centerText() = "Mira: " + formatCoords(map.center, Store.format)
+
+    private fun showIdle() {
+        val status = gpsStatus()
+        val center = text(centerText(), 14f, R.color.muted).apply { minHeight = dp(32); gravity = Gravity.CENTER_VERTICAL; setOnClickListener { copy(formatCoords(map.center, Store.format)) } }
+        open(
+            Mode.IDLE, status, center,
+            button("Tomar punto GPS preciso", R.drawable.ic_ubicar, primary = true) { captureNew() }.apply { layoutParams = lp(MATCH, 54, t = 6) },
+            row(
+                button("En la mira", R.drawable.ic_mira) { edit(newItem(Type.POINT, listOf(map.center))) }.apply { contentDescription = "Marcar en la mira"; layoutParams = lp(0, WRAP, 1.3f, r = 6) },
+                button("Medir", R.drawable.ic_medir) { pickMeasure() }.apply { layoutParams = lp(0, WRAP, 1f, r = 6) },
+                button("Ruta", R.drawable.ic_grabar) { startRoute() }.apply { contentDescription = "Grabar ruta"; layoutParams = lp(0, WRAP, 1f) }
+            ).apply { layoutParams = lp(MATCH, WRAP, t = 8) }
+        )
+        val pending = if (Store.url.isBlank()) 0 else Store.pendingCount()
+        if (pending > 0) panel.addView(text("$pending cambios por subir al Google Sheet", 13f, R.color.muted).apply { setPadding(0, dp(8), 0, 0) })
+        gpsLine = status; centerLine = center
+        if (Recorder.track != null) {
+            val line = text("", 15f, R.color.bad, bold = true).apply { layoutParams = lp(0, WRAP, 1f) }
+            panel.addView(row(line, button("Detener ruta", R.drawable.ic_detener) { stopRoute() }), 0, lp(MATCH, WRAP, b = 4))
+            routeLine = line
+        }
+        updateGpsLine(); updateRoute()
+    }
+
+    // ---------- Captura precisa ----------
+
+    private class CaptureView(val error: TextView, val detail: TextView, val hint: TextView, val bar: ProgressBar, val save: View)
+
+    private fun captureNew() = capture("Quédate quieto sobre el punto", ::showIdle) { p ->
+        showIdle()
+        edit(newItem(Type.POINT, listOf(p.pos)).copy(err = p.err, alt = p.alt, samples = p.used))
+    }
+
+    private fun capture(title: String, cancel: () -> Unit, then: (Precise) -> Unit) {
+        if (!gpsReady()) return
+        fixes.clear()
+        onCaptured = then
+        onCaptureCancelled = cancel
+        val error = text("± —", 34f, bold = true)
+        val detail = text("Esperando la primera lectura…", 14f, R.color.muted)
+        val hint = text("", 14f)
+        val bar = ProgressBar(this, null, android.R.attr.progressBarStyleHorizontal).apply { max = Store.readings }
+        val save = button("Usar este punto", R.drawable.ic_listo, primary = true) { average(fixes)?.let(onCaptured) }
+        open(
+            Mode.CAPTURE, text(title, 16f, bold = true), error, detail, bar.apply { layoutParams = lp(MATCH, WRAP, t = 8, b = 4) }, hint,
+            row(button("Cancelar", R.drawable.ic_cerrar) { cancel() }.apply { layoutParams = lp(0, WRAP, 1f, r = 8) }, save.apply { layoutParams = lp(0, WRAP, 1f) })
+                .apply { layoutParams = lp(MATCH, WRAP, t = 8) }
+        )
+        captureView = CaptureView(error, detail, hint, bar, save)
+        map.me?.let { map.flyTo(it, maxOf(map.zoom, 18.0)) }
+        updateCapture()
+    }
+
+    private fun updateCapture() {
+        val v = captureView ?: return
+        val p = average(fixes)
+        // Menos de 5 lecturas no alcanzan para reconocer un salto del GPS.
+        v.save.isEnabled = fixes.size >= 5; v.save.alpha = if (v.save.isEnabled) 1f else 0.4f
+        v.bar.progress = minOf(fixes.size, Store.readings)
+        if (p == null) return
+        v.error.text = meters(p.err); v.error.setTextColor(getColor(qualityColor(p.err)))
+        v.detail.text = "${fixes.size} de ${Store.readings} lecturas" + if (p.discarded > 0) " · ${p.discarded} descartadas" else ""
+        val done = fixes.size >= Store.readings
+        v.hint.text = when {
+            p.moving -> "Te estás moviendo: así el promedio no sirve. Quédate quieto."
+            !done -> "Sostén el celular alto y sin taparlo con el cuerpo."
+            p.err <= 5 -> "Listo. Ya puedes guardarlo."
+            else -> "No bajó de 5 m. Aléjate de paredes, árboles o techos y repite, o guárdalo con ese error anotado."
+        }
+        if (fixes.size == Store.readings) @Suppress("DEPRECATION") (getSystemService(Context.VIBRATOR_SERVICE) as Vibrator).vibrate(300)
+        map.jumpTo(p.pos)
+    }
+
+    // ---------- Grabar ruta ----------
+
+    private fun startRoute() {
+        if (Recorder.track != null) return toast("Ya se está grabando una ruta")
+        if (!gpsReady()) return
+        // Sin este permiso (Android 13 en adelante) graba igual, pero no se ve el aviso.
+        if (android.os.Build.VERSION.SDK_INT >= 33) requestPermissions(arrayOf("android.permission.POST_NOTIFICATIONS"), 2)
+        Recorder.start(this)
+        showIdle()
+    }
+
+    private fun updateRoute() {
+        val t = Recorder.track ?: return
+        routeLine?.text = if (t.pts.isEmpty()) "Esperando GPS para la ruta" else "${formatLength(t.meters)} · ${formatDuration(t.seconds)}"
+    }
+
+    private fun stopRoute() {
+        val t = Recorder.stop(this)
+        map.invalidate(); showIdle()
+        if (t == null || t.pts.size < 2) { Recorder.forget(this); return toast("La ruta no tiene movimiento: no hay nada que guardar") }
+        editRoute(t)
+    }
+
+    private fun editRoute(t: Track) =
+        edit(newItem(Type.LINE, simplify(t.pts, MAX_VERTICES)).copy(title = "Ruta ${formatDate(t.start).take(16)}", fields = t.stats(), created = t.start))
+
+    // ---------- Medir ----------
+
+    private fun pickMeasure() {
+        val types = listOf(Type.LINE, Type.POLYGON, Type.CIRCLE)
+        choose("¿Qué vas a medir?", listOf("Distancia (línea)", "Área y perímetro (polígono)", "Radio (círculo)")) { draftType = types[it]; draftPts.clear(); showMeasure() }
+    }
+
+    private fun showMeasure() {
+        val line = text("", 17f, bold = true).apply { minHeight = dp(32) }
+        val circle = draftType == Type.CIRCLE
+        open(
+            Mode.MEASURE, line,
+            row(
+                button(if (circle) "Fijar centro" else "Agregar mira", R.drawable.ic_mira, primary = true) { addVertex(map.center) }.apply { layoutParams = lp(0, WRAP, 1f, r = 8) },
+                button("Mi GPS", R.drawable.ic_ubicar) { capture("Quédate quieto en el vértice", ::showMeasure) { p -> addVertex(p.pos); map.jumpTo(p.pos); showMeasure() } }.apply { layoutParams = lp(0, WRAP, 1f) }
+            ).apply { layoutParams = lp(MATCH, WRAP, t = 6) },
+            row(
+                button("Deshacer", R.drawable.ic_deshacer) { if (draftPts.isNotEmpty()) draftPts.removeAt(draftPts.size - 1); updateMeasure() }.apply { layoutParams = lp(0, WRAP, 1f, r = 8) },
+                button("Guardar", R.drawable.ic_guardar) { saveMeasure() }.apply { layoutParams = lp(0, WRAP, 1f, r = 8) },
+                iconButton(R.drawable.ic_cerrar, "Cancelar medida") { onBackPressed() }
+            ).apply { layoutParams = lp(MATCH, WRAP, t = 8) }
+        )
+        measureLine = line
+        updateMeasure()
+    }
+
+    private fun addVertex(p: LatLng) {
+        if (draftType == Type.CIRCLE) draftPts.clear()
+        if (draftPts.lastOrNull() != p) draftPts += p
+        updateMeasure()
+    }
+
+    private fun updateMeasure() {
+        val v = measureLine ?: return
+        val d = if (draftPts.isEmpty()) null else Item(type = draftType, pts = draftPts.toList(), color = COLORS[4])
+        map.draft = d
+        v.text = when {
+            d == null -> if (draftType == Type.CIRCLE) "Pon la mira en el centro del círculo" else "Pon la mira en el primer punto"
+            draftType == Type.CIRCLE -> distance(d.pts[0], map.center).let { r -> "Radio ${formatLength(r)}\nÁrea ${formatArea(Math.PI * r * r)}" }
+            draftType == Type.POLYGON && d.pts.size > 2 -> "Área ${formatArea(d.area)}\nPerímetro ${formatLength(d.length)}"
+            else -> "${formatLength(pathLength(d.pts))} · hasta la mira ${formatLength(distance(d.pts.last(), map.center))}"
+        }
+    }
+
+    private fun saveMeasure() {
+        val needed = when (draftType) { Type.CIRCLE -> 1; Type.LINE -> 2; else -> 3 }
+        if (draftPts.size < needed) return toast("Faltan puntos: mínimo $needed")
+        val radius = if (draftType == Type.CIRCLE) distance(draftPts[0], map.center) else 0.0
+        if (draftType == Type.CIRCLE && radius < 0.5) return toast("Aleja la mira del centro para definir el radio")
+        edit(newItem(draftType, draftPts.toList()).copy(radius = radius))
+    }
+
+    // ---------- Elemento seleccionado ----------
+
+    private fun showItem(item: Item) {
+        val info = column()
+        fun line(s: String, color: Int = R.color.muted) = info.addView(text(s, 14f, color).apply { setPadding(0, dp(2), 0, dp(2)) })
+        if (item.folder.isNotBlank()) line(item.folder)
+        if (item.type == Type.POINT) {
+            info.addView(text(formatCoords(item.pts[0], Store.format), 16f).apply { minHeight = dp(40); gravity = Gravity.CENTER_VERTICAL; setOnClickListener { copy(text.toString()) } })
+            if (item.err != null) line("Error estimado ${meters(item.err)} · ${item.samples} lecturas" + (item.alt?.let { " · altura %.0f m".format(ES, it) } ?: ""), qualityColor(item.err))
+            else line("Puesto a mano en el mapa: sin error medido")
+        } else {
+            line((if (item.type == Type.CIRCLE) "Radio ${formatLength(item.radius)}" else (if (item.type == Type.LINE) "Distancia " else "Perímetro ") + formatLength(item.length)) +
+                (if (item.area > 0) "\nÁrea ${formatArea(item.area)}" else ""), R.color.ink)
+        }
+        map.me?.let { line("A ${formatLength(distance(it, item.pts[0]))} de ti") }
+        if (item.desc.isNotBlank()) line(item.desc, R.color.ink)
+        val types = Store.fields.associate { it.name to it.type }
+        item.fields.forEach { (k, v) ->
+            val action: (() -> Unit)? = when (types[k]) {
+                FieldType.PHONE -> ({ call(v) })
+                FieldType.EMAIL -> ({ launch(Intent(Intent.ACTION_SENDTO, Uri.parse("mailto:" + Uri.encode(v)))) })
+                FieldType.LINK -> ({ launch(Intent(Intent.ACTION_VIEW, Uri.parse(if (v.startsWith("http")) v else "https://$v"))) })
+                else -> null
+            }
+            if (action == null) line("$k: $v", R.color.ink)
+            else info.addView(text("$k: $v", 15f, R.color.accent, bold = true).apply { minHeight = dp(44); gravity = Gravity.CENTER_VERTICAL; setOnClickListener { action() } })
+        }
+        line(listOf(item.author, formatDate(item.updated)).filter { it.isNotBlank() }.joinToString(" · "))
+        if (item.photos.isNotEmpty()) info.addView(HorizontalScrollView(this).apply { addView(row(*item.photos.map { photo(it) }.toTypedArray())) }, lp(MATCH, WRAP, t = 6))
+
+        val scroll = object : ScrollView(this) {
+            // Que una descripción larga no tape el mapa.
+            override fun onMeasure(w: Int, h: Int) = super.onMeasure(w, MeasureSpec.makeMeasureSpec(resources.displayMetrics.heightPixels / 3, MeasureSpec.AT_MOST))
+        }.apply { addView(info) }
+
+        open(
+            Mode.ITEM,
+            row(text(item.name, 18f, bold = true).apply { maxLines = 2; layoutParams = lp(0, WRAP, 1f) }, iconButton(R.drawable.ic_cerrar, "Cerrar") { showIdle() }), scroll,
+            row(
+                button("Cómo llegar", R.drawable.ic_ir, primary = true) { navigate(item) }.apply { layoutParams = lp(0, WRAP, 1f, r = 4) },
+                iconButton(R.drawable.ic_editar, "Editar") { edit(item) },
+                iconButton(R.drawable.ic_compartir, "Compartir") { share(item) },
+                iconButton(R.drawable.ic_mover, "Corregir posición") { relocate(item) }.apply { visibility = if (item.type == Type.POINT) View.VISIBLE else View.GONE },
+                iconButton(R.drawable.ic_borrar, "Borrar", R.color.bad) {
+                    confirm("¿Borrar «${item.name}»?", "No se puede deshacer.", "Borrar") { Store.delete(listOf(item)); Sync.schedule(this); refresh(); showIdle() }
+                }
+            ).apply { layoutParams = lp(MATCH, WRAP, t = 8) }
+        )
+        map.selected = item.id
+        if (item.type == Type.POINT) map.flyTo(item.pts[0])
+    }
+
+    private fun photo(name: String) = ImageView(this).apply {
+        val f = File(photosDir(this@MainActivity), name)
+        setImageBitmap(decode(f, 160)); scaleType = ImageView.ScaleType.CENTER_CROP
+        contentDescription = "Ver foto"
+        layoutParams = lp(84, 84, r = 8)
+        setOnClickListener { launch(Intent(Intent.ACTION_VIEW).setDataAndType(shareUri(f), "image/jpeg").addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)) }
+    }
+
+    private fun call(number: String) = choose(number, listOf("Llamar", "Mandar SMS")) {
+        launch(if (it == 0) Intent(Intent.ACTION_DIAL, Uri.parse("tel:" + Uri.encode(number))) else Intent(Intent.ACTION_SENDTO, Uri.parse("smsto:" + Uri.encode(number))))
+    }
+
+    private fun relocate(item: Item) {
+        fun apply(p: LatLng, q: Precise?) {
+            val moved = item.copy(pts = listOf(p), err = q?.err, alt = q?.alt, samples = q?.used ?: 0, updated = System.currentTimeMillis())
+            Store.save(listOf(moved)); Sync.schedule(this); refresh(); showItem(moved)
+        }
+        choose("Corregir la posición de «${item.name}»", listOf("Medir con GPS: estoy parado en el punto", "Llevarlo a donde está la mira")) {
+            if (it == 0) capture("Quédate quieto sobre «${item.name}»", { showItem(item) }) { q -> apply(q.pos, q) }
+            else {
+                showIdle()
+                toast("Mueve el mapa hasta que la mira quede en el sitio y toca Mover aquí")
+                panel.addView(button("Mover aquí", R.drawable.ic_listo, primary = true) { apply(map.center, null) }, 0, lp(MATCH, WRAP, b = 8))
+            }
+        }
+    }
+
+    private fun navigate(item: Item) {
+        val p = "%.7f,%.7f".format(Locale.US, item.pts[0].lat, item.pts[0].lng)
+        launch(Intent(Intent.ACTION_VIEW, Uri.parse("geo:$p?q=$p(${Uri.encode(item.name)})")))
+    }
+
+    private fun share(item: Item) {
+        val c = item.columns()
+        val s = listOfNotNull(
+            item.name, item.desc.takeIf { it.isNotBlank() }, formatCoords(item.pts[0], Store.format), item.err?.let { "Error estimado ${meters(it)}" },
+            if (item.type == Type.POINT) null else formatLength(item.length) + if (item.area > 0) " · " + formatArea(item.area) else ""
+        ) + item.fields.map { "${it.key}: ${it.value}" } + c["enlace"].toString()
+        launch(Intent.createChooser(Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_TEXT, s.joinToString("\n")), "Compartir punto"))
+    }
+
+    private fun launch(i: Intent) = try { startActivity(i) } catch (e: ActivityNotFoundException) { toast("No hay ninguna app instalada que pueda abrir esto") }
+
+    private fun copy(s: String) {
+        (getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager).setPrimaryClip(ClipData.newPlainText("Coordenadas", s))
+        toast("Coordenadas copiadas")
+    }
+
+    // ---------- Buscar y capas ----------
+
+    private fun find(q: String) {
+        if (q.isEmpty()) return
+        parseCoords(q)?.let { map.flyTo(it, maxOf(map.zoom, 17.0)); return }
+        val mine = Store.items.filter { it.matches(q) }.take(30)
+        if (mine.isNotEmpty()) {
+            choose("Tus puntos", mine.map { it.name + if (it.folder.isNotBlank()) "  ·  ${it.folder}" else "" } + "Buscar «$q» en el mapa") {
+                if (it < mine.size) { focus(mine[it]) } else geocode(q)
+            }
+        } else geocode(q)
+    }
+
+    private fun geocode(q: String) {
+        thread {
+            val found = try { Geocoder(this, ES).getFromLocationName(q, 8) ?: emptyList() } catch (e: IOException) { null }
+            runOnUiThread {
+                if (isFinishing) return@runOnUiThread
+                when {
+                    found == null -> toast("La búsqueda de lugares necesita internet")
+                    found.isEmpty() -> toast("No encontré «$q». Prueba con la ciudad, o pega las coordenadas")
+                    found.size == 1 -> map.flyTo(LatLng(found[0].latitude, found[0].longitude), 16.0)
+                    else -> choose("Lugares", found.map { it.getAddressLine(0) ?: it.featureName ?: q }) { map.flyTo(LatLng(found[it].latitude, found[it].longitude), 16.0) }
+                }
+            }
+        }
+    }
+
+    private fun loadLayers() {
+        layers = LAYERS + mapsDir(this).listFiles().orEmpty().filter { it.extension == "mbtiles" }.mapNotNull {
+            try { offlineLayer(it) } catch (e: Exception) { null } // un archivo dañado no debe impedir abrir la app
+        }
+        map.layer = layers.firstOrNull { it.name == Store.layer } ?: layers[0]
+    }
+
+    private fun pickLayer() {
+        val own = layers.drop(LAYERS.size)
+        val extra = listOf("Compartir imagen del mapa", "Agregar mapa sin conexión (MBTiles)") + if (own.isEmpty()) emptyList() else listOf("Quitar un mapa sin conexión")
+        choose("Mapa", layers.map { (if (it === map.layer) "✓  " else "     ") + it.name } + extra) { i ->
+            when (i - layers.size) {
+                0 -> shareSnapshot()
+                1 -> try { startActivityForResult(Intent(Intent.ACTION_OPEN_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE).setType("*/*"), REQ_MAP_FILE) } catch (e: ActivityNotFoundException) { toast("Este celular no tiene explorador de archivos") }
+                2 -> choose("¿Cuál quitar?", own.map { it.name }) { File(mapsDir(this), own[it].name + ".mbtiles").delete(); loadLayers() }
+                else -> { Store.layer = layers[i].name; map.layer = layers[i] }
+            }
+        }
+    }
+
+    private fun addMapFile(uri: Uri) {
+        toast("Copiando el mapa…")
+        thread {
+            val name = contentResolver.query(uri, arrayOf(android.provider.OpenableColumns.DISPLAY_NAME), null, null, null)?.use { if (it.moveToFirst()) it.getString(0) else null } ?: "mapa"
+            val f = File(mapsDir(this), name.substringBeforeLast('.').replace(Regex("[^\\p{L}\\p{N} _-]"), "_") + ".mbtiles")
+            val error = try {
+                contentResolver.openInputStream(uri)!!.use { i -> f.outputStream().use { i.copyTo(it) } }
+                offlineLayer(f).sources[0].local!!.close()
+                null
+            } catch (e: Exception) { f.delete(); if (e is IllegalArgumentException) e.message else "No es un archivo MBTiles válido" }
+            runOnUiThread { if (error != null) toast(error) else { Store.layer = f.nameWithoutExtension; loadLayers(); toast("Mapa agregado: funciona sin internet") } }
+        }
+    }
+
+    private fun shareSnapshot() {
+        val f = File(exportDir(this), "Mapa_${System.currentTimeMillis()}.png")
+        f.outputStream().use { map.snapshot().compress(android.graphics.Bitmap.CompressFormat.PNG, 100, it) }
+        val i = Intent(Intent.ACTION_SEND).setType("image/png").putExtra(Intent.EXTRA_STREAM, shareUri(f)).addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+        i.clipData = ClipData.newRawUri("", shareUri(f))
+        launch(Intent.createChooser(i, "Compartir mapa"))
+    }
+
+    // ---------- Editar y volver ----------
+
+    private fun newItem(type: Type, pts: List<LatLng>) =
+        Item(type = type, pts = pts, folder = Store.lastFolder, icon = Store.lastIcon, color = parseColor(Store.lastColor) ?: COLORS[0], author = Store.user)
+
+    private fun edit(item: Item) {
+        Draft.write(this, item)
+        startActivityForResult(Intent(this, EditActivity::class.java), REQ_EDIT)
+    }
+
+    private fun focus(item: Item) {
+        Store.hidden = Store.hidden - ancestors(item.folder).toSet()
+        refresh()
+        if (item.type == Type.POINT) map.jumpTo(item.pts[0], maxOf(map.zoom, 17.0)) else map.fit(item.pts, item.radius)
+        showItem(item)
+    }
+
+    override fun onActivityResult(req: Int, result: Int, data: Intent?) {
+        if (req == REQ_MAP_FILE) { data?.data?.takeIf { result == RESULT_OK }?.let(::addMapFile); return }
+        if (req == REQ_EDIT) Recorder.forget(this)
+        refresh()
+        val item = data?.getStringExtra("id")?.let { Store[it] }
+        when {
+            item != null -> { draftPts.clear(); focus(item) }
+            req != REQ_EDIT -> showIdle()
+        }
+    }
+}

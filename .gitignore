@@ -1,0 +1,5 @@
+.gradle/
+build/
+local.properties
+# Llave de firma: nunca en un repositorio público
+*.jks

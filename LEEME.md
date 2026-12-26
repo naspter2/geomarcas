@@ -1,0 +1,57 @@
+# GeoMarcas
+
+App nativa de Android para marcar puntos con GPS preciso, medir, grabar rutas y compartir todo con el equipo por Google Sheet.
+Sin librerías externas, sin publicidad y sin servicios de pago.
+
+## Precisión
+Ningún celular da una ubicación exacta: a cielo abierto lo normal es un error de 3 a 5 m.
+**Tomar punto GPS preciso** toma 30 lecturas (se cambia en Ajustes), bota las malas y los saltos, promedia y guarda el error estimado con el punto.
+
+- Quédate quieto, a cielo abierto, con el celular alto y sin taparlo.
+- Verde: 5 m o menos. Amarillo: hasta 10 m. Rojo: más de 10 m, mejor repetir.
+- Los puntos puestos con la mira quedan marcados como «a mano», sin error medido.
+- La altura es la del GPS (elipsoide), no la altura sobre el nivel del mar.
+
+## Conectar el Google Sheet
+1. Crea un Google Sheet nuevo y abre **Extensiones > Apps Script**.
+2. Borra lo que haya, pega `google-sheet/Codigo.gs` y cambia `CAMBIA-ESTA-CLAVE` por una clave tuya.
+3. **Implementar > Nueva implementación > Aplicación web**. Ejecutar como: **Yo**. Acceso: **Cualquier persona** (la opción que no pide cuenta de Google). Autoriza los permisos.
+4. Copia la dirección que termina en `/exec`.
+5. En la app: **Ajustes**, escribe tu nombre, pega la dirección y la clave, y toca **Probar y subir ahora**.
+
+Con «Cualquier persona» la dirección es pública; lo que protege la hoja es la clave. No la publiques.
+
+Si cambias el script: **Implementar > Gestionar implementaciones > Editar > Versión nueva**. Así la dirección no cambia.
+
+### Los demás celulares
+En **Ajustes > Configurar otro celular > Compartir** se manda un mensaje por WhatsApp. El inspector lo copia completo y toca **Pegar configuración**.
+
+### Cómo se comporta
+- Sin señal, los puntos se guardan en el celular y suben solos cuando vuelve internet.
+- Con **Ver los puntos de todo el equipo**, cada celular trae lo de los demás y lo que edites en la hoja.
+- Para asignar un punto desde la oficina, escribe una fila con título, latitud y longitud: el script le pone lo demás.
+- Para borrar un punto desde la hoja, escribe `ELIMINADO` en `estado`. Si borras la fila, los celulares lo conservan.
+- La hoja **Historial** guarda cada cambio. Para recuperar uno, párate en su fila y usa el menú **GeoMarcas > Restaurar**.
+- Puedes agregar columnas y cambiarlas de orden. No cambies los nombres de las que crea la app.
+- Las fotos no suben a la hoja: salen en el KMZ.
+
+## Exportar
+**Lista > Exportar** saca todo, lo filtrado, una carpeta o lo elegido con toque largo.
+
+- **KMZ**: Google Earth, con tus iconos y las fotos adentro.
+- **KML**: Google Earth, Google My Maps, QGIS.
+- **CSV para Excel en español**: punto y coma, y coma decimal.
+- **CSV estándar**: coma, y punto decimal.
+
+Todos se pueden volver a importar.
+
+## Mapas
+Calles y topográfico (OpenStreetMap), satélite (Esri): gratis, sin clave. Son servicios de uso moderado; no permiten descargar zonas completas.
+Lo que ya viste queda guardado y se ve sin señal. Para una zona completa sin internet, agrega un archivo **MBTiles** de imágenes (se hace gratis en QGIS) en el botón de capas.
+
+## Compilar
+Cada cambio en `main` compila en GitHub (**Actions**) y recorre la app en un Android emulado con capturas.
+La llave de firma `app/geomarcas.jks` no está en el repositorio. Guárdala: sin ella no se puede actualizar la app sin desinstalarla.
+
+## Licencias
+Iconos: [Material Design Icons](https://pictogrammers.com), Apache 2.0.

@@ -1,0 +1,210 @@
+package co.diro.geomarcas
+
+import android.app.Activity
+import android.app.AlertDialog
+import android.app.DatePickerDialog
+import android.content.ActivityNotFoundException
+import android.content.ClipData
+import android.content.Context
+import android.content.Intent
+import android.graphics.drawable.GradientDrawable
+import android.net.Uri
+import android.os.Bundle
+import android.provider.MediaStore
+import android.text.InputType
+import android.view.View
+import android.widget.ArrayAdapter
+import android.widget.AutoCompleteTextView
+import android.widget.EditText
+import android.widget.HorizontalScrollView
+import android.widget.ImageView
+import android.widget.LinearLayout
+import android.widget.ScrollView
+import java.io.File
+import java.util.Calendar
+import java.util.Locale
+import java.util.UUID
+import kotlin.concurrent.thread
+import org.json.JSONObject
+
+private const val REQ_CAMERA = 1
+private const val REQ_GALLERY = 2
+
+/** El punto que se está editando pasa por un archivo: una ruta larga no cabe en un Intent (límite de 1 MB). */
+object Draft {
+    private fun file(ctx: Context) = File(ctx.filesDir, "borrador.json")
+    fun write(ctx: Context, it: Item) = file(ctx).writeText(it.toJson().toString())
+    fun read(ctx: Context) = Item.fromJson(JSONObject(file(ctx).readText()))
+}
+
+class EditActivity : Activity() {
+    /** Null si el punto es nuevo. */
+    private var original: Item? = null
+    private lateinit var item: Item
+    private var cameraFile: String? = null
+
+    private lateinit var title: EditText
+    private lateinit var desc: EditText
+    private lateinit var folder: AutoCompleteTextView
+    private var radius: EditText? = null
+    private val fields = LinkedHashMap<String, EditText>()
+    private lateinit var colorRow: LinearLayout
+    private lateinit var iconRow: LinearLayout
+    private lateinit var photoRow: LinearLayout
+
+    override fun onCreate(state: Bundle?) {
+        super.onCreate(state)
+        // La cámara puede hacer que Android cierre esta pantalla: el borrador trae lo último que se escribió.
+        item = Draft.read(this)
+        original = Store[item.id]
+        cameraFile = state?.getString("foto")
+
+        title = input("Ej.: Poste 14, Medidor 00123", item.title)
+        desc = input("Notas del sitio", item.desc, InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_MULTI_LINE or InputType.TYPE_TEXT_FLAG_CAP_SENTENCES).apply { minLines = 2 }
+        folder = AutoCompleteTextView(this).also { f ->
+            input("Sin carpeta", item.folder, into = f)
+            f.threshold = 1
+            f.setAdapter(ArrayAdapter(this, android.R.layout.simple_dropdown_item_1line, Store.folders))
+        }
+        colorRow = row(); iconRow = row(); photoRow = row()
+
+        val form = column(labeled("Título", title), labeled("Descripción", desc), labeled("Carpeta", folder, "Nueva o existente. Con / haces subcarpetas: Zona Norte/Postes"))
+        if (item.type == Type.CIRCLE) {
+            radius = input("Metros", "%.2f".format(Locale.US, item.radius), InputType.TYPE_CLASS_NUMBER or InputType.TYPE_NUMBER_FLAG_DECIMAL)
+            form.addView(labeled("Radio en metros", radius!!))
+        }
+        val defined = Store.fields
+        for (f in defined + item.fields.keys.filter { k -> defined.none { it.name == k } }.map { Field(it, FieldType.TEXT) }) {
+            fields[f.name] = fieldInput(f, item.fields[f.name].orEmpty())
+            form.addView(labeled(f.name, fields[f.name]!!))
+        }
+        form.addView(labeled("Color", HorizontalScrollView(this).apply { addView(colorRow) }))
+        if (item.type == Type.POINT) form.addView(labeled("Icono", column(HorizontalScrollView(this).apply { addView(iconRow) },
+            button("Buscar entre ${Icons.all.size} iconos", R.drawable.ic_buscar) { pickIcon { item = item.copy(icon = it); drawIcons() } }.apply { layoutParams = lp(MATCH, WRAP, t = 6) })))
+        form.addView(labeled("Fotos", column(
+            HorizontalScrollView(this).apply { addView(photoRow) },
+            row(button("Tomar foto", R.drawable.ic_camara) { takePhoto() }.apply { layoutParams = lp(0, WRAP, 1f, r = 8) },
+                button("De la galería", R.drawable.ic_galeria) { pickPhoto() }.apply { layoutParams = lp(0, WRAP, 1f) })
+        ), "Las fotos quedan en este celular y salen en el KMZ. Al Google Sheet no suben."))
+        form.setPadding(dp(16), 0, dp(16), dp(24))
+
+        val what = item.type.label.lowercase()
+        setContentView(column(
+            topBar(if (original == null) "Guardar $what" else "Editar $what"),
+            ScrollView(this).apply { addView(form); layoutParams = lp(MATCH, 0, 1f) },
+            button("Guardar", R.drawable.ic_guardar, primary = true) { save() }.apply { layoutParams = lp(MATCH, 52, l = 14, t = 8, r = 14, b = 14) }
+        ))
+        drawColors(); drawIcons(); drawPhotos()
+    }
+
+    private fun fieldInput(f: Field, value: String): EditText {
+        val text = InputType.TYPE_CLASS_TEXT
+        val e = input("", value, when (f.type) {
+            FieldType.NUMBER -> InputType.TYPE_CLASS_NUMBER or InputType.TYPE_NUMBER_FLAG_DECIMAL or InputType.TYPE_NUMBER_FLAG_SIGNED
+            FieldType.PHONE -> InputType.TYPE_CLASS_PHONE
+            FieldType.EMAIL -> text or InputType.TYPE_TEXT_VARIATION_EMAIL_ADDRESS
+            FieldType.LINK -> text or InputType.TYPE_TEXT_VARIATION_URI
+            else -> text or InputType.TYPE_TEXT_FLAG_CAP_SENTENCES
+        })
+        fun picker(open: () -> Unit) { e.hint = "Toca para elegir"; e.isFocusable = false; e.setOnClickListener { open() } }
+        fun options(list: List<String>) = picker { choose(f.name, list + "Dejar vacío") { e.setText(list.getOrElse(it) { "" }) } }
+        when (f.type) {
+            FieldType.YESNO -> options(listOf("Sí", "No"))
+            FieldType.CHOICE -> options(f.options)
+            FieldType.DATE -> picker {
+                val c = Calendar.getInstance()
+                DatePickerDialog(this, { _, y, m, d -> e.setText("%04d-%02d-%02d".format(Locale.US, y, m + 1, d)) }, c.get(Calendar.YEAR), c.get(Calendar.MONTH), c.get(Calendar.DAY_OF_MONTH)).show()
+            }
+            else -> Unit
+        }
+        return e
+    }
+
+    private fun current() = item.copy(
+        title = title.text.toString().trim(), desc = desc.text.toString().trim(), folder = cleanFolder(folder.text.toString()),
+        radius = radius?.text?.toString()?.toDoubleOrNull() ?: item.radius,
+        fields = fields.mapValues { it.value.text.toString().trim() }.filterValues { it.isNotEmpty() }
+    )
+
+    override fun onSaveInstanceState(out: Bundle) {
+        super.onSaveInstanceState(out)
+        Draft.write(this, current())
+        out.putString("foto", cameraFile)
+    }
+
+    private fun drawColors() {
+        colorRow.removeAllViews()
+        for (c in COLORS) colorRow.addView(View(this).apply {
+            background = GradientDrawable().apply { setShape(GradientDrawable.OVAL); setColor(c); if (c == item.color) setStroke(dp(4), getColor(R.color.ink)) }
+            contentDescription = "Color ${hex(c)}" + if (c == item.color) ", elegido" else ""
+            isFocusable = true
+            setOnClickListener { item = item.copy(color = c); drawColors(); drawIcons() }
+        }, lp(44, 44, r = 8))
+    }
+
+    private fun drawIcons() {
+        iconRow.removeAllViews()
+        for (name in (listOf(item.icon) + Icons.SPANISH.keys).distinct()) iconRow.addView(ImageView(this).apply {
+            val on = name == item.icon
+            scaleType = ImageView.ScaleType.CENTER
+            setImageBitmap(Icons.bitmap(name, dp(28), if (on) -1 else getColor(R.color.ink)))
+            if (on) background = GradientDrawable().apply { setColor(item.color); setCornerRadius(dp(12).toFloat()) }
+            contentDescription = "Icono ${Icons.SPANISH[name] ?: name}" + if (on) ", elegido" else ""
+            isFocusable = true
+            setOnClickListener { item = item.copy(icon = name); drawIcons() }
+        }, lp(48, 48))
+    }
+
+    private fun drawPhotos() {
+        photoRow.removeAllViews()
+        for (name in item.photos) photoRow.addView(ImageView(this).apply {
+            setImageBitmap(decode(File(photosDir(this@EditActivity), name), 160)); scaleType = ImageView.ScaleType.CENTER_CROP
+            contentDescription = "Foto. Toca para quitarla"
+            setOnClickListener { confirm("¿Quitar esta foto?", "Se quita del punto cuando guardes.", "Quitar") { item = item.copy(photos = item.photos - name); drawPhotos() } }
+        }, lp(84, 84, r = 8, b = 8))
+    }
+
+    private fun takePhoto() {
+        cameraFile = "tomada-" + UUID.randomUUID() + ".jpg"
+        val uri = shareUri(File(exportDir(this), cameraFile!!))
+        val i = Intent(MediaStore.ACTION_IMAGE_CAPTURE).putExtra(MediaStore.EXTRA_OUTPUT, uri)
+            .addFlags(Intent.FLAG_GRANT_WRITE_URI_PERMISSION or Intent.FLAG_GRANT_READ_URI_PERMISSION)
+        i.clipData = ClipData.newRawUri("", uri)
+        try { startActivityForResult(i, REQ_CAMERA) } catch (e: ActivityNotFoundException) { toast("Este celular no tiene app de cámara") }
+    }
+
+    private fun pickPhoto() = try {
+        startActivityForResult(Intent(Intent.ACTION_GET_CONTENT).setType("image/*").addCategory(Intent.CATEGORY_OPENABLE), REQ_GALLERY)
+    } catch (e: ActivityNotFoundException) { toast("No hay ninguna app para elegir fotos") }
+
+    override fun onActivityResult(req: Int, result: Int, data: Intent?) {
+        if (result != RESULT_OK) return
+        val shot = cameraFile?.takeIf { req == REQ_CAMERA }?.let { File(exportDir(this), it) }
+        val uri: Uri = shot?.let(::shareUri) ?: data?.data ?: return
+        thread {
+            val name = importPhoto(this, uri)
+            shot?.delete()
+            runOnUiThread { if (name == null) toast("No se pudo leer la foto") else { item = item.copy(photos = item.photos + name); drawPhotos() } }
+        }
+    }
+
+    private fun save() {
+        val c = current()
+        if (c.type == Type.CIRCLE && c.radius <= 0) return toast("El radio debe ser mayor que cero")
+        val done = c.copy(updated = System.currentTimeMillis())
+        Store.save(listOf(done))
+        Store.lastFolder = done.folder; Store.lastColor = hex(done.color)
+        if (done.type == Type.POINT) Store.lastIcon = done.icon
+        (original?.photos.orEmpty() - done.photos).forEach { File(photosDir(this), it).delete() }
+        Sync.schedule(this)
+        setResult(RESULT_OK, Intent().putExtra("id", done.id))
+        finish()
+    }
+
+    override fun onBackPressed() {
+        val new = original == null
+        if (!new && current() == original) return finish()
+        AlertDialog.Builder(this).setTitle("¿Salir sin guardar?").setMessage(if (new) "Se pierden la posición y lo que escribiste." else "Se pierden los cambios.")
+            .setPositiveButton("Seguir editando", null).setNegativeButton("Salir") { _, _ -> finish() }.show()
+    }
+}

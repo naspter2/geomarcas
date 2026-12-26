@@ -1,0 +1,148 @@
+"""Recorre la app en un Android emulado con GPS simulado, toma capturas y falla si algo se cierra o no aparece."""
+import io, os, re, subprocess, sys, threading, time, zipfile, xml.etree.ElementTree as ET
+
+PKG = 'co.diro.geomarcas'
+os.makedirs('capturas', exist_ok=True)
+pos = [10.46310, -73.25320]
+moving = [0.0]
+
+
+def adb(*a, check=False, binary=False):
+    r = subprocess.run(['adb', *a], capture_output=True, timeout=120)
+    if check and r.returncode: raise SystemExit(f'adb {a}: {r.stderr.decode()}')
+    return r.stdout if binary else r.stdout.decode(errors='replace')
+
+
+def sh(cmd): return adb('shell', cmd)
+
+
+def gps():
+    i = 0
+    while True:
+        i += 1
+        pos[0] += moving[0]
+        j = ((i * 7) % 5 - 2) * 4e-6
+        adb('emu', 'geo', 'fix', f'{pos[1] + j:.6f}', f'{pos[0] - j:.6f}', '169', '14')
+        time.sleep(0.8)
+
+
+def nodes():
+    for _ in range(4):
+        sh('uiautomator dump /sdcard/ui.xml')
+        x = adb('exec-out', 'cat', '/sdcard/ui.xml')
+        try: return list(ET.fromstring(x[x.index('<?xml'):]).iter('node'))
+        except (ValueError, ET.ParseError): time.sleep(1)
+    return []
+
+
+def center(n):
+    a = list(map(int, re.findall(r'\d+', n.get('bounds'))))
+    return (a[0] + a[2]) // 2, (a[1] + a[3]) // 2
+
+
+def find(s, wait=12, exact=False):
+    end = time.time() + wait
+    while True:
+        for n in nodes():
+            for v in (n.get('text'), n.get('content-desc')):
+                if v and (v == s if exact else s.lower() in v.lower()): return n
+        if time.time() > end: return None
+        time.sleep(0.7)
+
+
+def need(s, **k):
+    n = find(s, **k)
+    if n is None:
+        shot('ERROR')
+        print('En pantalla:', [n.get('text') or n.get('content-desc') for n in nodes() if n.get('text') or n.get('content-desc')])
+        crash()
+        raise SystemExit(f'No apareció: {s}')
+    return n
+
+
+def tap(s, **k):
+    x, y = center(need(s, **k)); sh(f'input tap {x} {y}'); time.sleep(1.2)
+
+
+def write(hint, text):
+    tap(hint); sh(f"input text '{text.replace(' ', '%s')}'"); sh('input keyevent 111'); time.sleep(0.8)
+
+
+def shot(name):
+    open(f'capturas/{name}.png', 'wb').write(adb('exec-out', 'screencap', '-p', binary=True)); print('captura', name, flush=True)
+
+
+def crash():
+    log = adb('logcat', '-d', '-s', 'AndroidRuntime:E')
+    if PKG in log: print(log); raise SystemExit('La app se cerró')
+
+
+def swipe(x1, y1, x2, y2, ms=400): sh(f'input swipe {x1} {y1} {x2} {y2} {ms}'); time.sleep(1)
+
+
+adb('wait-for-device')
+sh('settings put system screen_off_timeout 1800000')
+adb('install', '-r', '-g', sys.argv[1], check=True)
+adb('logcat', '-c')
+threading.Thread(target=gps, daemon=True).start()
+sh(f'am start -W -n {PKG}/.MainActivity')
+need('Tomar punto GPS preciso', wait=40)
+need('GPS ±', wait=60); time.sleep(12); shot('01-mapa')
+
+# Punto preciso
+tap('Tomar punto GPS preciso'); time.sleep(8); shot('02-midiendo')
+need('Listo. Ya puedes', wait=60); shot('03-medido')
+tap('Usar este punto')
+write('Ej.: Poste 14', 'Poste 14'); write('Notas del sitio', 'Transformador en la esquina'); write('Sin carpeta', 'Zona Norte/Postes'); shot('04-formulario')
+swipe(540, 1700, 540, 700); tap('Icono Poste'); shot('05-iconos')
+tap('Buscar entre'); need('Elige un icono'); write('Buscar: poste', 'transformador'); shot('06-buscar-icono'); tap('Transformador corriente')
+tap('Guardar', exact=True); need('Error estimado'); time.sleep(3); shot('07-punto')
+tap('Cerrar', exact=True)
+
+# Satélite
+tap('Cambiar mapa'); shot('08-mapas'); tap('Satélite con nombres'); time.sleep(12); shot('09-satelite')
+
+# Área
+tap('Medir', exact=True); tap('Área y perímetro')
+for x1, y1, x2, y2 in ((700, 900, 400, 900), (540, 1000, 540, 700), (400, 900, 700, 900)):
+    tap('Agregar mira'); swipe(x1, y1, x2, y2)
+tap('Agregar mira'); need('Área '); shot('10-medir-area'); tap('Guardar', exact=True)
+need('Guardar polígono'); write('Ej.: Poste 14', 'Lote'); tap('Guardar', exact=True); need('Perímetro'); shot('11-area'); tap('Cerrar', exact=True)
+
+# Ruta con la pantalla apagada
+moving[0] = 6e-5
+tap('Grabar ruta'); need('Detener ruta'); time.sleep(12); shot('12-ruta')
+sh('input keyevent 26'); time.sleep(25); sh('input keyevent 224'); sh('wm dismiss-keyguard'); time.sleep(4); shot('13-ruta-despues')
+print('Ruta:', [n.get('text') for n in nodes() if re.search(r'\d+:\d\d:\d\d', n.get('text') or '')])
+moving[0] = 0.0
+tap('Detener ruta'); need('Guardar línea'); shot('14-guardar-ruta'); tap('Guardar', exact=True); need('Velocidad media'); shot('15-ruta-guardada'); tap('Cerrar', exact=True)
+
+# Lista, lote, exportar
+tap('Lista de puntos'); need('Zona Norte'); shot('16-lista')
+x, y = center(need('Poste 14')); sh(f'input swipe {x} {y} {x} {y} 900'); time.sleep(1.5); need('Copiar a otra carpeta'); shot('17-lote')
+tap('Copiar a otra carpeta'); write('Carpeta. Con /', 'Copia'); tap('Copiar', exact=True); need('Copia  ·  1')
+tap('Ordenar y más opciones'); tap('Buscar duplicados'); shot('18-duplicados'); tap('Buscar', exact=True); need('1 elegidos'); shot('19-duplicado-elegido')
+tap('Borrar elegidos'); tap('Borrar 1'); time.sleep(1)
+if find('Copia  ·  1', wait=2) or find('Postes  ·  1', wait=2) is None and find('Copia', wait=1) is None: raise SystemExit('El borrado de duplicados no quedó bien')
+for kind, ext in (('KMZ con fotos', 'kmz'), ('KML (Google', 'kml'), ('CSV para Excel', 'csv')):
+    tap('Exportar', exact=True); tap(kind); need('Guardar en el celular'); shot('20-exportar-' + ext)
+    name = sh(f'run-as {PKG} ls cache/export').split()[0]
+    data = adb('exec-out', 'run-as', PKG, 'cat', f'cache/export/{name}', binary=True)
+    open(f'capturas/{name}', 'wb').write(data)
+    if ext == 'kmz':
+        z = zipfile.ZipFile(io.BytesIO(data)); print('KMZ:', z.namelist()); assert z.testzip() is None and z.namelist()[0] == 'doc.kml' and any(n.startswith('files/pin_') for n in z.namelist())
+    if ext == 'csv': print(data.decode('utf-8-sig'))
+    sh('input keyevent 4'); time.sleep(1)
+sh('input keyevent 4'); time.sleep(1)
+
+# Ajustes: campos propios
+tap('Ajustes', exact=True); shot('21-ajustes'); tap('Agregar campo'); tap('Teléfono'); write('Nombre. Ej.', 'Contacto'); tap('Guardar', exact=True); need('Editar campo Contacto')
+swipe(540, 1900, 540, 500); shot('22-ajustes-hoja'); tap('Probar y subir ahora'); need('Falta la dirección'); sh('input keyevent 4'); time.sleep(1)
+
+# Buscar coordenadas, tema oscuro y reabrir: los datos siguen ahí
+tap('Lugar, punto o coord'); sh("input text '10.4631,-73.2532'"); sh('input keyevent 66'); time.sleep(3)
+sh('cmd uimode night yes'); time.sleep(4); shot('23-oscuro')
+sh(f'am force-stop {PKG}'); sh(f'am start -W -n {PKG}/.MainActivity'); need('Tomar punto GPS preciso', wait=30)
+tap('Lista de puntos'); need('Lote'); need('Ruta 20'); shot('24-lista-oscuro')
+crash()
+print('OK: recorrido completo')
