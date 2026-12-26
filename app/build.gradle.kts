@@ -11,8 +11,8 @@ android {
         applicationId = "co.diro.geomarcas"
         minSdk = 26
         targetSdk = 34
-        versionCode = 5
-        versionName = "1.4"
+        versionCode = 6
+        versionName = "1.5"
     }
     // Con la llave propia en app/geomarcas.jks el APK se instala encima del anterior. Sin ella se firma solo para pruebas.
     val key = file("geomarcas.jks")
@@ -27,6 +27,9 @@ android {
 }
 
 dependencies {
+    // Dibuja los mapas de calles descargados (Mapsforge, LGPL v3)
+    for (m in listOf("core", "map", "map-reader", "themes", "map-android")) implementation("com.github.mapsforge.mapsforge:mapsforge-$m:0.31.0@jar")
+    implementation("com.caverock:androidsvg:1.4")
     testImplementation("junit:junit:4.13.2")
     testImplementation("org.json:json:20240303")
 }

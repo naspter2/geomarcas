@@ -1,7 +1,7 @@
 # GeoMarcas
 
 App nativa de Android para marcar puntos con GPS preciso, medir, grabar rutas y compartir todo con el equipo por Google Sheet.
-Sin librerías externas, sin publicidad y sin servicios de pago.
+Sin publicidad y sin servicios de pago.
 
 ## Precisión
 Ningún celular da una ubicación exacta: a cielo abierto lo normal es un error de 3 a 5 m.
@@ -66,8 +66,14 @@ Dos postes con ±4 m cada uno dan una distancia con ±5,7 m. Sirve para estimar 
 Todos se pueden volver a importar.
 
 ## Mapas
-Calles y topográfico (OpenStreetMap), satélite (Esri): gratis, sin clave. Son servicios de uso moderado; no permiten descargar zonas completas.
-Lo que ya viste queda guardado y se ve sin señal. Para una zona completa sin internet, agrega un archivo **MBTiles** de imágenes (se hace gratis en QGIS) en el botón de capas.
+Calles y topográfico (OpenStreetMap), satélite (Esri): gratis, sin clave. Sus reglas no permiten descargar zonas completas, solo guardar lo que se va viendo.
+
+### Trabajar sin señal
+- **Lo que ves queda guardado** en el celular (hasta 1,5 GB) y se muestra aunque no haya señal.
+- **Descargar Colombia** (botón de capas): mapa de calles de todo el país, de Mapsforge. Se baja una vez, mejor con WiFi, y se usa solo donde falte lo demás.
+- **Satélite:** no se puede descargar por zonas. Antes de salir, abre el sitio en satélite, acércate y recórrelo; eso queda guardado.
+- **Ver como si no hubiera señal** muestra solo lo guardado, para revisar antes de salir.
+- También puedes agregar un archivo **MBTiles** de imágenes (se hace gratis en QGIS) o un **.map** de Mapsforge.
 
 ## Compilar
 Cada cambio en `main` compila en GitHub (**Actions**) y recorre la app en un Android emulado con capturas.
@@ -75,3 +81,4 @@ La llave de firma `app/geomarcas.jks` no está en el repositorio. Guárdala: sin
 
 ## Licencias
 Iconos: [Material Design Icons](https://pictogrammers.com), Apache 2.0.
+Mapas descargados: [Mapsforge](https://github.com/mapsforge/mapsforge), LGPL v3. Datos: © colaboradores de OpenStreetMap, ODbL.

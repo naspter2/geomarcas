@@ -23,6 +23,12 @@ class MapView(ctx: Context) : View(ctx) {
 
     var layer = LAYERS[0]
         set(v) { field = v; invalidate() }
+    /** Mapa del celular que se usa donde el elegido no tenga nada guardado ni señal. */
+    var fallback: Source? = null
+        set(v) { field = v; invalidate() }
+    var offline: Boolean
+        get() = tiles.offline
+        set(v) { tiles.offline = v; invalidate() }
     var items: List<Item> = emptyList()
         set(v) { field = v; invalidate() }
     var selected: String? = null
@@ -183,7 +189,7 @@ class MapView(ctx: Context) : View(ctx) {
 
     override fun onDraw(c: Canvas) {
         c.drawColor(context.getColor(R.color.ground))
-        layer.sources.forEach { drawTiles(c, it) }
+        layer.sources.forEachIndexed { i, s -> drawTiles(c, s, if (i == 0) fallback?.takeIf { it !== s } else null) }
         items.forEach { if (it.type != Type.POINT) drawShape(c, it, it.id == selected) }
         if (!clean) drawMe(c)
         drawPoints(c)
@@ -194,7 +200,7 @@ class MapView(ctx: Context) : View(ctx) {
         drawScale(c)
     }
 
-    private fun drawTiles(c: Canvas, s: Source) {
+    private fun drawTiles(c: Canvas, s: Source, spare: Source?) {
         val z = floor(zoom + 0.35).toInt().coerceIn(0, s.maxZoom)
         val n = 1 shl z
         val size = tilePx * 2.0.pow(zoom - z)
@@ -203,24 +209,27 @@ class MapView(ctx: Context) : View(ctx) {
         for (ty in max(0, floor(y0).toInt())..min(n - 1, floor(y0 + height / size).toInt()))
             for (tx in floor(x0).toInt()..floor(x0 + width / size).toInt()) {
                 dst.set(((tx - x0) * size).roundToInt(), ((ty - y0) * size).roundToInt(), ((tx + 1 - x0) * size).roundToInt(), ((ty + 1 - y0) * size).roundToInt())
-                drawTile(c, s, z, (tx % n + n) % n, ty)
+                val x = (tx % n + n) % n
+                if (!drawTile(c, s, z, x, ty, if (spare == null) 7 else 3) && spare != null) drawTile(c, spare, z, x, ty, 7)
             }
     }
 
-    /** Si falta el mosaico, amplía el pedazo que le toca de uno más lejano. */
-    private fun drawTile(c: Canvas, s: Source, z: Int, x: Int, y: Int) {
+    /** Si falta el mosaico, amplía el pedazo que le toca de uno hasta [levels] niveles más lejano. Devuelve false si no hay nada que mostrar ni en camino. */
+    private fun drawTile(c: Canvas, s: Source, z: Int, x: Int, y: Int, levels: Int): Boolean {
         var pending = false
-        for (up in 0..min(z, 7)) {
+        for (up in 0..min(z, levels)) {
             val b = tiles.cached(s, z - up, x shr up, y shr up)
             if (b != null) {
                 val part = b.width shr up
-                if (part == 0) return
+                if (part == 0) return true
                 val ox = (x and (1 shl up) - 1) * part; val oy = (y and (1 shl up) - 1) * part
                 src.set(ox, oy, ox + part, oy + part)
-                return c.drawBitmap(b, src, dst, bitmapPaint)
+                c.drawBitmap(b, src, dst, bitmapPaint)
+                return true
             }
             if (!pending) pending = tiles.request(s, z - up, x shr up, y shr up)
         }
+        return pending
     }
 
     // shortcut: el trazo se dibuja completo aunque se salga de la pantalla; con figuras de miles de km a zoom máximo habría que recortarlo.
@@ -333,9 +342,10 @@ class MapView(ctx: Context) : View(ctx) {
             c.drawLine(x, y, x + w, y, stroke); c.drawLine(x, y - d(5), x, y, stroke); c.drawLine(x + w, y - d(5), x + w, y, stroke)
         }
         drawLabel(c, if (m >= 1000) "%.0f km".format(ES, m / 1000) else if (m >= 1) "%.0f m".format(ES, m) else "%.1f m".format(ES, m), x + w / 2, y - d(8))
+        val credit = (if (offline) "Solo mapas guardados · " else "") + layer.credit
         label.textAlign = Paint.Align.RIGHT; val size = label.textSize; label.textSize = d(10)
-        label.style = Paint.Style.STROKE; label.strokeWidth = d(3); label.color = 0xF2FFFFFF.toInt(); c.drawText(layer.credit, width - d(8), height - d(8), label)
-        label.style = Paint.Style.FILL; label.color = 0xFF16202B.toInt(); c.drawText(layer.credit, width - d(8), height - d(8), label)
+        label.style = Paint.Style.STROKE; label.strokeWidth = d(3); label.color = 0xF2FFFFFF.toInt(); c.drawText(credit, width - d(8), height - d(8), label)
+        label.style = Paint.Style.FILL; label.color = 0xFF16202B.toInt(); c.drawText(credit, width - d(8), height - d(8), label)
         label.textAlign = Paint.Align.CENTER; label.textSize = size
     }
 

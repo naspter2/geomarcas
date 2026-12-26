@@ -201,8 +201,31 @@ while sheet()['remoto-1']['titulo'] != 'Poste HT 1-corregido':
 print(f'Corrección en la hoja a los {time.time() - t:.0f} s'); assert sheet()['remoto-1']['usuario'] == 'Ana'
 tap('Cerrar', exact=True)
 
+# Mapas sin señal: descarga, dibujo del mapa bajado y satélite guardado con el celular desconectado
+def detail(name):
+    """Cuántos colores distintos hay en el centro del mapa: una zona vacía tiene muy pocos."""
+    from PIL import Image
+    shot(name); return len(Image.open(f'capturas/{name}.png').convert('RGB').crop((60, 500, 850, 1300)).getcolors(10 ** 6))
+
+
+def goto(coords):
+    tap('Lugar, punto o coord'); sh('input keyevent 123'); [sh('input keyevent 67') for _ in range(24)]; sh(f"input text '{coords}'"); sh('input keyevent 66'); time.sleep(5)
+
+
+print('Satélite con señal:', detail('26-satelite-con-senal'))
+tap('Cambiar mapa'); tap('Descargar Colombia'); tap('Bajar también'); time.sleep(12)
+sh('svc wifi disable'); sh('svc data disable'); time.sleep(4)
+sh(f'am force-stop {PKG}'); sh(f'am start -W -n {PKG}/.MainActivity'); need('Tomar punto GPS preciso', wait=30); time.sleep(6)
+n = detail('27-satelite-sin-senal'); print('Satélite sin señal:', n)
+if n < 2000: raise SystemExit('El satélite que ya se había visto no se ve sin señal')
+goto('43.7384,7.4246'); n = detail('28-calles-sin-senal'); print('Calles descargadas, sin señal, debajo del satélite:', n)
+if n < 15: raise SystemExit('El mapa descargado no se dibuja')
+tap('Cambiar mapa'); shot('29-menu-mapas'); tap('Colombia sin internet'); time.sleep(5); print('Calles descargadas:', detail('30-colombia-sin-internet'))
+sh('svc wifi enable'); sh('svc data enable'); time.sleep(8)
+tap('Cambiar mapa'); tap('Satélite con nombres'); tap('Cambiar mapa'); tap('Ver como si no'); time.sleep(4); shot('31-solo-guardado'); tap('Cambiar mapa'); tap('Volver a usar internet')
+
 # Buscar coordenadas, tema oscuro y reabrir: los datos siguen ahí
-tap('Lugar, punto o coord'); sh("input text '10.4631,-73.2532'"); sh('input keyevent 66'); time.sleep(3)
+goto('10.4631,-73.2532')
 sh('cmd uimode night yes'); time.sleep(4); shot('23-oscuro')
 sh(f'am force-stop {PKG}'); sh(f'am start -W -n {PKG}/.MainActivity'); need('Tomar punto GPS preciso', wait=30)
 tap('Lista de puntos'); need('Lote'); need('Ruta 20'); shot('24-lista-oscuro')

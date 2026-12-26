@@ -1,7 +1,6 @@
 package co.diro.geomarcas
 
 import android.content.Context
-import android.database.sqlite.SQLiteDatabase
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.os.Handler
@@ -17,17 +16,8 @@ import java.util.concurrent.LinkedBlockingDeque
 import java.util.concurrent.ThreadPoolExecutor
 import java.util.concurrent.TimeUnit
 
-class Source(val key: String, val maxZoom: Int, val local: SQLiteDatabase? = null, val url: (z: Int, x: Int, y: Int) -> String)
-fun mapsDir(ctx: Context) = File(ctx.getExternalFilesDir(null) ?: ctx.filesDir, "mapas").apply { mkdirs() }
-
-/** Mapa sin conexión en formato MBTiles (una base SQLite con las imágenes). Falla si el archivo no sirve. */
-fun offlineLayer(f: File): Layer {
-    val db = SQLiteDatabase.openDatabase(f.path, null, SQLiteDatabase.OPEN_READONLY or SQLiteDatabase.NO_LOCALIZED_COLLATORS)
-    val format = db.rawQuery("SELECT value FROM metadata WHERE name='format'", null).use { if (it.moveToFirst()) it.getString(0) else "" }
-    require(format != "pbf") { "Es un MBTiles vectorial; la app usa los de imagen (PNG o JPG)" }
-    val zoom = db.rawQuery("SELECT MAX(zoom_level) FROM tiles", null).use { if (it.moveToFirst() && !it.isNull(0)) it.getInt(0) else throw IllegalArgumentException("El archivo no trae mapas") }
-    return Layer(f.nameWithoutExtension, "Mapa sin conexión", Source("local-" + f.name, zoom, db) { _, _, _ -> "" })
-}
+/** [local] dibuja el mosaico sin internet; si es null, se baja de [url]. */
+class Source(val key: String, val maxZoom: Int, val local: ((z: Int, x: Int, y: Int) -> Bitmap?)? = null, val url: (z: Int, x: Int, y: Int) -> String = { _, _, _ -> "" })
 
 class Layer(val name: String, val credit: String, vararg val sources: Source)
 
@@ -45,7 +35,7 @@ val LAYERS = listOf(
     Layer("Topográfico", "© OpenStreetMap, SRTM · OpenTopoMap (CC-BY-SA)", Source("topo", 17) { z, x, y -> "https://tile.opentopomap.org/$z/$x/$y.png" })
 )
 
-/** Mosaicos del mapa: memoria, disco (sirve sin señal en las zonas ya vistas) y red. */
+/** Mosaicos del mapa. Lo guardado en el celular se muestra de una; la red va aparte, para que una señal mala no lo frene. */
 class Tiles(ctx: Context, private val onReady: () -> Unit) {
     private val dir = File(ctx.noBackupFilesDir, "tiles")
     private val main = Handler(Looper.getMainLooper())
@@ -55,13 +45,19 @@ class Tiles(ctx: Context, private val onReady: () -> Unit) {
     /** Último momento en que se pidió cada mosaico en vuelo: si ya salió de la pantalla no se descarga. */
     private val wanted = ConcurrentHashMap<String, Long>()
     private val failed = ConcurrentHashMap<String, Long>()
+    private val disk = pool(2)
+    private val net = pool(4)
+
+    /** Usa solo lo guardado, para revisar qué se vería en un sitio sin señal. */
+    @Volatile var offline = false
+        set(v) { field = v; failed.clear() }
+
+    init { disk.execute(::prune) }
 
     // El último pedido va primero: lo que se está mirando ahora.
-    private val pool = ThreadPoolExecutor(4, 4, 20, TimeUnit.SECONDS, object : LinkedBlockingDeque<Runnable>() {
+    private fun pool(n: Int) = ThreadPoolExecutor(n, n, 20, TimeUnit.SECONDS, object : LinkedBlockingDeque<Runnable>() {
         override fun offer(e: Runnable) = offerFirst(e)
     }).apply { allowCoreThreadTimeOut(true) }
-
-    init { pool.execute(::prune) }
 
     fun cached(s: Source, z: Int, x: Int, y: Int): Bitmap? = memory.get(key(s, z, x, y))
 
@@ -70,51 +66,54 @@ class Tiles(ctx: Context, private val onReady: () -> Unit) {
         val k = key(s, z, x, y)
         val now = SystemClock.elapsedRealtime()
         failed[k]?.let { if (now < it) return false else failed.remove(k) }
-        if (wanted.put(k, now) == null) pool.execute {
-            try {
-                if (SystemClock.elapsedRealtime() - (wanted[k] ?: 0) < 3000) load(s, z, x, y, k)
-            } finally { wanted.remove(k) }
-            main.post(onReady)
-        }
+        if (wanted.put(k, now) == null) disk.execute { read(s, z, x, y, k) }
         return true
     }
 
-    private fun load(s: Source, z: Int, x: Int, y: Int, k: String) {
-        if (s.local != null) {
-            // MBTiles cuenta las filas de sur a norte.
-            val bytes = s.local.rawQuery("SELECT tile_data FROM tiles WHERE zoom_level=$z AND tile_column=$x AND tile_row=${(1 shl z) - 1 - y}", null).use { if (it.moveToFirst()) it.getBlob(0) else null }
-            val b = bytes?.let { BitmapFactory.decodeByteArray(it, 0, it.size) }
-            if (b != null) memory.put(k, b) else failed[k] = SystemClock.elapsedRealtime() + 3_600_000
+    private fun read(s: Source, z: Int, x: Int, y: Int, k: String) {
+        val f = File(dir, k)
+        val b = if (s.local != null) s.local.invoke(z, x, y) else if (f.exists()) BitmapFactory.decodeFile(f.path) else null
+        if (b != null) memory.put(k, b)
+        val fresh = System.currentTimeMillis() - f.lastModified() < 30L * 24 * 3600 * 1000
+        if (s.local == null && !offline && (b == null || !fresh)) {
+            net.execute { if (b != null || SystemClock.elapsedRealtime() - (wanted[k] ?: 0) < 3000) download(s, z, x, y, k, f, b != null); done(k) }
+            if (b != null) main.post(onReady)
             return
         }
-        val f = File(dir, k)
-        val fresh = f.exists() && System.currentTimeMillis() - f.lastModified() < 30L * 24 * 3600 * 1000
+        if (b == null) failed[k] = SystemClock.elapsedRealtime() + if (s.local != null) 3_600_000 else 20_000
+        done(k)
+    }
+
+    private fun done(k: String) { wanted.remove(k); main.post(onReady) }
+
+    private fun download(s: Source, z: Int, x: Int, y: Int, k: String, f: File, saved: Boolean) {
         var retryIn = 20_000L
-        if (!fresh) try {
+        try {
             val c = URL(s.url(z, x, y)).openConnection() as HttpURLConnection
             c.setRequestProperty("User-Agent", "GeoMarcas/1.0 (Android; co.diro.geomarcas)")
             c.connectTimeout = 10_000; c.readTimeout = 15_000
             try {
                 if (c.responseCode == 200) {
-                    f.parentFile!!.mkdirs()
-                    val tmp = File(f.path + "." + Thread.currentThread().id)
-                    c.inputStream.use { i -> tmp.outputStream().use { i.copyTo(it) } }
-                    tmp.renameTo(f)
+                    val bytes = c.inputStream.use { it.readBytes() }
+                    val b = BitmapFactory.decodeByteArray(bytes, 0, bytes.size)
+                    if (b != null) {
+                        f.parentFile!!.mkdirs()
+                        val tmp = File(f.path + "." + Thread.currentThread().id)
+                        tmp.writeBytes(bytes)
+                        tmp.renameTo(f)
+                        memory.put(k, b)
+                        return
+                    }
                 } else if (c.responseCode == 404) retryIn = 3_600_000
             } finally { c.disconnect() }
-        } catch (e: IOException) { /* sin señal: se usa lo guardado, aunque sea viejo */ }
-        val bmp = if (f.exists()) BitmapFactory.decodeFile(f.path) else null
-        if (bmp != null) memory.put(k, bmp)
-        else {
-            f.delete()
-            failed[k] = SystemClock.elapsedRealtime() + retryIn
-        }
+        } catch (e: IOException) { /* sin señal: queda lo guardado, aunque sea viejo */ }
+        if (!saved) failed[k] = SystemClock.elapsedRealtime() + retryIn
     }
 
     private fun prune() {
         val files = dir.walk().filter { it.isFile }.sortedBy { it.lastModified() }.toList()
         var size = files.sumOf { it.length() }
-        for (f in files) { if (size < 400_000_000) break; size -= f.length(); f.delete() }
+        for (f in files) { if (size < 1_500_000_000) break; size -= f.length(); f.delete() }
     }
 
     private fun key(s: Source, z: Int, x: Int, y: Int) = "${s.key}/$z/$x/$y"

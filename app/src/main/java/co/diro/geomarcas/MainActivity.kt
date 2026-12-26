@@ -233,6 +233,7 @@ class MainActivity : Activity(), LocationListener {
     private val tick = object : Runnable {
         override fun run() {
             updateGpsLine(); updateRoute(); syncIfDue()
+            ColombiaMap.progress(this@MainActivity, ::downloadEnded)
             if (fixes.isNotEmpty() && ageSeconds() > 4) captureView?.hint?.text = "Se perdió la señal del GPS. Espera quieto o busca cielo abierto."
             clock.postDelayed(this, 1000)
         }
@@ -609,35 +610,53 @@ class MainActivity : Activity(), LocationListener {
     }
 
     private fun loadLayers() {
-        layers = LAYERS + mapsDir(this).listFiles().orEmpty().filter { it.extension == "mbtiles" }.mapNotNull {
-            try { offlineLayer(it) } catch (e: Exception) { null } // un archivo dañado no debe impedir abrir la app
+        val own = mapFiles(this).mapNotNull {
+            try { offlineLayer(this, it) } catch (e: Exception) { null } // un archivo dañado no debe impedir abrir la app
         }
+        layers = LAYERS + own
         map.layer = layers.firstOrNull { it.name == Store.layer } ?: layers[0]
+        map.fallback = own.firstOrNull { it.sources[0].key.endsWith(".map") }?.sources?.get(0)
     }
 
     private fun pickLayer() {
-        val own = layers.drop(LAYERS.size)
-        val extra = listOf("Compartir imagen del mapa", "Agregar mapa sin conexión (MBTiles)") + if (own.isEmpty()) emptyList() else listOf("Quitar un mapa sin conexión")
-        choose("Mapa", layers.map { (if (it === map.layer) "✓  " else "     ") + it.name } + extra) { i ->
-            when (i - layers.size) {
-                0 -> shareSnapshot()
-                1 -> try { startActivityForResult(Intent(Intent.ACTION_OPEN_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE).setType("*/*"), REQ_MAP_FILE) } catch (e: ActivityNotFoundException) { toast("Este celular no tiene explorador de archivos") }
-                2 -> choose("¿Cuál quitar?", own.map { it.name }) { File(mapsDir(this), own[it].name + ".mbtiles").delete(); loadLayers() }
-                else -> { Store.layer = layers[i].name; map.layer = layers[i] }
-            }
+        val progress = ColombiaMap.progress(this, ::downloadEnded)
+        val actions = ArrayList<Pair<String, () -> Unit>>()
+        for (l in layers) actions += (if (l === map.layer) "✓  " else "     ") + l.name to { Store.layer = l.name; map.layer = l }
+        actions += (if (map.offline) "Volver a usar internet" else "Ver como si no hubiera señal") to {
+            map.offline = !map.offline
+            toast(if (map.offline) "Así se verá sin señal. Lo borroso o vacío no está guardado" else "Mapa con internet")
         }
+        if (progress != null) actions += "Bajando Colombia: $progress. Cancelar" to { ColombiaMap.cancel(this); toast("Descarga cancelada") }
+        else if (!ColombiaMap.exists(this)) actions += "Descargar Colombia (calles, sin internet)" to {
+            choose("El mapa pesa varios cientos de MB", listOf("Bajar solo con WiFi", "Bajar también con datos móviles")) { ColombiaMap.start(this, mobileData = it == 1); toast("Bajando. Puedes seguir usando la app") }
+        }
+        actions += "Agregar mapa desde un archivo" to {
+            try { startActivityForResult(Intent(Intent.ACTION_OPEN_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE).setType("*/*"), REQ_MAP_FILE) } catch (e: ActivityNotFoundException) { toast("Este celular no tiene explorador de archivos") }
+        }
+        val files = mapFiles(this)
+        if (files.isNotEmpty()) actions += "Quitar un mapa descargado" to {
+            choose("¿Cuál quitar?", files.map { "${it.nameWithoutExtension} (${it.length() / 1_000_000} MB)" }) { files[it].delete(); loadLayers() }
+        }
+        actions += "Compartir imagen del mapa" to ::shareSnapshot
+        choose("Mapa", actions.map { it.first }) { actions[it].second() }
+    }
+
+    private fun downloadEnded(error: String?) {
+        if (error != null) return toast(error)
+        loadLayers(); toast("Mapa de Colombia listo: funciona sin señal")
     }
 
     private fun addMapFile(uri: Uri) {
         toast("Copiando el mapa…")
         thread {
             val name = contentResolver.query(uri, arrayOf(android.provider.OpenableColumns.DISPLAY_NAME), null, null, null)?.use { if (it.moveToFirst()) it.getString(0) else null } ?: "mapa"
-            val f = File(mapsDir(this), name.substringBeforeLast('.').replace(Regex("[^\\p{L}\\p{N} _-]"), "_") + ".mbtiles")
+            val type = if (name.endsWith(".map", true)) ".map" else ".mbtiles"
+            val f = File(mapsDir(this), name.substringBeforeLast('.').replace(Regex("[^\\p{L}\\p{N} _-]"), "_") + type)
             val error = try {
                 contentResolver.openInputStream(uri)!!.use { i -> f.outputStream().use { i.copyTo(it) } }
-                offlineLayer(f).sources[0].local!!.close()
+                offlineLayer(this, f)
                 null
-            } catch (e: Exception) { f.delete(); if (e is IllegalArgumentException) e.message else "No es un archivo MBTiles válido" }
+            } catch (e: Exception) { f.delete(); if (e is IllegalArgumentException) e.message else "El archivo no es un mapa MBTiles ni Mapsforge (.map)" }
             runOnUiThread { if (error != null) toast(error) else { Store.layer = f.nameWithoutExtension; loadLayers(); toast("Mapa agregado: funciona sin internet") } }
         }
     }

@@ -153,6 +153,10 @@ object Store {
     var cursor: Long
         get() = prefs.getLong("cursor", 0)
         set(v) = prefs.edit().putLong("cursor", v).apply()
+    /** Descarga de mapa en curso, 0 si no hay. */
+    var download: Long
+        get() = prefs.getLong("descarga", 0)
+        set(v) = prefs.edit().putLong("descarga", v).apply()
     var team: Boolean
         get() = prefs.getBoolean("equipo", false)
         set(v) = prefs.edit().putBoolean("equipo", v).apply()
