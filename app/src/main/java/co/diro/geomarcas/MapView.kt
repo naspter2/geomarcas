@@ -56,7 +56,6 @@ class MapView(ctx: Context) : View(ctx) {
     private val pins = HashMap<String, Bitmap>()
     private val room = Room()
     private val texts = ArrayList<Triple<String, Float, Float>>()
-    private val pinned = HashSet<String>()
     private val fill = Paint(Paint.ANTI_ALIAS_FLAG)
     private val stroke = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE; strokeJoin = Paint.Join.ROUND; strokeCap = Paint.Cap.ROUND }
     private val label = Paint(Paint.ANTI_ALIAS_FLAG).apply { textSize = 13 * resources.displayMetrics.scaledDensity; textAlign = Paint.Align.CENTER }
@@ -199,7 +198,7 @@ class MapView(ctx: Context) : View(ctx) {
         drawTrack(c)
         draft?.let { drawDraft(c, it) }
         drawLabels(c)
-        if (!clean && selected == null) drawCrosshair(c) // con algo elegido, la mira solo taparía su nombre
+        if (!clean && selected == null) drawCrosshair(c) // con algo elegido, la mira solo estorba
         drawScale(c)
     }
 
@@ -251,62 +250,47 @@ class MapView(ctx: Context) : View(ctx) {
         c.drawPath(path, stroke)
     }
 
-    /** Reparte los letreros por importancia: el que no cabe sin tapar otro no sale, y aparece al acercar el mapa. */
+    /** En el mapa solo van distancias; lo demás sale al tocar. La que no cabe sin tapar otra aparece al acercar el mapa. */
     private fun drawLabels(c: Canvas) {
-        val (first, rest) = items.partition { it.id == selected }
-        val named = rest.filter { it.type == Type.POINT && it.id in pinned }.takeIf { it.size <= 60 }.orEmpty()
-        val lines = rest.filter { it.type == Type.LINE }
-        first.forEach { if (it.type == Type.POINT) pointLabel(it) else { if (it.type == Type.LINE) lineLabel(it); spanLabels(it) } }
-        draft?.let { spanLabels(it, 1) }
-        named.forEach(::pointLabel)
-        lines.forEach(::lineLabel)
-        lines.forEach { spanLabels(it) }
+        val lines = items.filter { it.type == Type.LINE }.sortedByDescending { it.id == selected }
+        draft?.let(::spanLabels)
+        items.firstOrNull { it.id == selected && it.type == Type.POLYGON }?.let(::spanLabels)
+        lines.filterNot { it.isRoute }.forEach(::spanLabels)
+        lines.forEach(::totalLabel)
         texts.forEach { (t, x, y) -> drawLabel(c, t, x, y) }
-        texts.clear(); room.clear(); pinned.clear()
+        texts.clear(); room.clear()
     }
 
-    /** Pone las líneas de texto en el primer lugar libre. Con [force], en el primero aunque tape algo. */
-    private fun put(lines: List<String>, force: Boolean = false, spots: (w: Float, h: Float) -> List<Pair<Float, Float>>): Boolean {
-        val w = lines.maxOf { label.measureText(it) } + d(6); val h = lines.size * d(16)
-        val all = spots(w, h)
-        val (x, y) = room.place(all, w, h) ?: (if (force) all.firstOrNull()?.also { room.add(it.first, it.second, w, h) } else null) ?: return false
-        lines.forEachIndexed { i, t -> texts += Triple(t, x, y - h / 2 + d(16) * (i + 1) - d(4)) }
-        return true
+    /** Escribe al lado de la línea, en el primer lugar libre; más afuera si el pin no deja. */
+    private fun put(t: String, segments: List<FloatArray>) {
+        val w = label.measureText(t) + d(6); val h = d(16)
+        val spots = segments.flatMap { (x1, y1, x2, y2) -> besideLine(x1, y1, x2, y2, w, h, d(4)) + besideLine(x1, y1, x2, y2, w, h, d(18)) }
+        room.place(spots.filter { (x, y) -> x > w / 2 && x < width - w / 2 && y > h / 2 && y < height - h / 2 }, w, h)?.let { (x, y) -> texts += Triple(t, x, y + d(5)) }
     }
 
-    private fun cut(s: String, max: Int) = if (s.length > max) s.take(max - 1) + "…" else s
+    private fun segment(it: Item, i: Int, j: Int) = floatArrayOf(sx(it.world[i * 2]), sy(it.world[i * 2 + 1]), sx(it.world[j * 2]), sy(it.world[j * 2 + 1]))
+    private fun size(s: FloatArray) = hypot(s[2] - s[0], s[3] - s[1])
 
-    private fun pointLabel(it: Item) {
-        val lines = listOfNotNull(it.title.ifBlank { null }, it.fields[TRANSFORMER_MT]?.let { "MT $it" }).map { cut(it, 24) }
-        if (lines.isEmpty()) return
-        val x = sx(it.world[0]); val y = sy(it.world[1]); val big = it.id == selected
-        put(lines, big) { w, h -> val side = w / 2 + d(if (big) 24 else 18); val up = y - d(if (big) 26 else 19); listOf(x to y + h / 2 + d(8), x + side to up, x - side to up) }
-    }
-
-    /** Nombre, largo total y conductor al lado de los tramos más largos que se vean. Si no cabe todo, solo nombre y largo. */
-    private fun lineLabel(it: Item) {
-        val step = max(1, it.pts.size / 200) // en una ruta de miles de puntos basta con mirar algunos
-        val seen = (0 until it.pts.size - step step step).map { i -> floatArrayOf(sx(it.world[i * 2]), sy(it.world[i * 2 + 1]), sx(it.world[(i + step) * 2]), sy(it.world[(i + step) * 2 + 1])) }
-            .filter { (x1, y1, x2, y2) -> (x1 + x2) / 2 in 0f..width.toFloat() && (y1 + y2) / 2 in 0f..height.toFloat() }
-        val active = it.id == selected
-        if (seen.isEmpty() || !active && seen.sumOf { (x1, y1, x2, y2) -> hypot(x2 - x1, y2 - y1).toDouble() } < d(40)) return
-        val longest = seen.sortedByDescending { (x1, y1, x2, y2) -> hypot(x2 - x1, y2 - y1) }.take(5)
-        val name = cut("${it.name} · ${formatLength(it.length)}", 44)
-        val spots = { w: Float, h: Float ->
-            longest.flatMap { (x1, y1, x2, y2) -> besideLine(x1, y1, x2, y2, w, h, d(6)) }.let { all -> all.filter { (x, _) -> x > w / 2 && x < width - w / 2 }.ifEmpty { all } }
-        }
-        if (it.conductor.isEmpty() || !put(listOf(name, cut(it.conductor, 44)), active, spots)) put(listOf(name), active, spots)
-    }
-
-    /** Largo de cada tramo, si cabe. Una línea de un solo tramo ya lo dice en su nombre. */
-    private fun spanLabels(it: Item, from: Int = 2) {
+    /** Distancia de cada tramo. */
+    private fun spanLabels(it: Item) {
         val n = it.pts.size
-        if (it.type == Type.POINT || it.type == Type.CIRCLE || n > 60 || n <= from) return
+        if (it.type == Type.POINT || it.type == Type.CIRCLE || n > 60) return
         for (i in 0 until if (it.type == Type.POLYGON && n > 2) n else n - 1) {
             val j = (i + 1) % n
-            val x1 = sx(it.world[i * 2]); val y1 = sy(it.world[i * 2 + 1]); val x2 = sx(it.world[j * 2]); val y2 = sy(it.world[j * 2 + 1])
-            if (hypot(x2 - x1, y2 - y1) > d(30)) put(listOf(formatLength(distance(it.pts[i], it.pts[j])))) { w, h -> besideLine(x1, y1, x2, y2, w, h, d(4)) }
+            val s = segment(it, i, j); val t = formatLength(distance(it.pts[i], it.pts[j]))
+            // Un tramo parcial puede ir sobre la línea completa: la misma distancia no se escribe dos veces.
+            val twin = texts.any { (o, x, y) -> o == t && hypot(x - (s[0] + s[2]) / 2, y - (s[1] + s[3]) / 2) < d(60) }
+            if (size(s) > d(30) && !twin) put(t, listOf(s))
         }
+    }
+
+    /** Largo total, junto a los tramos más largos que se vean. La línea de un solo tramo ya lo tiene. */
+    private fun totalLabel(it: Item) {
+        if (it.pts.size < 3) return
+        val step = max(1, it.pts.size / 200) // en una ruta de miles de puntos basta con mirar algunos
+        val seen = (0 until it.pts.size - step step step).map { i -> segment(it, i, i + step) }
+            .filter { (x1, y1, x2, y2) -> (x1 + x2) / 2 in 0f..width.toFloat() && (y1 + y2) / 2 in 0f..height.toFloat() }
+        if (seen.sumOf { size(it).toDouble() } > d(40)) put((if (it.isRoute) "" else "Total ") + formatLength(it.length), seen.sortedByDescending(::size).take(5))
     }
 
     private fun drawPoints(c: Canvas) {
@@ -322,7 +306,7 @@ class MapView(ctx: Context) : View(ctx) {
             val big = it.id == selected
             val b = pin(it.color, it.icon, big)
             c.drawBitmap(b, x - b.width / 2f, y - b.height, null)
-            room.add(x, y - b.height / 2f, b.width * 0.8f, b.height * 0.9f); pinned += it.id
+            room.add(x, y - b.height / 2f, b.width * 0.8f, b.height * 0.9f)
         }
     }
 
