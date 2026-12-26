@@ -153,7 +153,7 @@ object Store {
     fun isHidden(folder: String) = hidden.let { h -> h.isNotEmpty() && ancestors(folder).any { it in h } }
 
     var fields: List<Field>
-        get() = decodeFields(fieldJson)
+        get() = if (fieldJson.isBlank()) ELECTRIC_FIELDS else decodeFields(fieldJson)
         set(v) { fieldJson = encodeFields(v) }
     val folders: List<String> get() = items.flatMap { ancestors(it.folder) }.filter { it.isNotBlank() }.distinct().sortedBy { it.lowercase() }
 

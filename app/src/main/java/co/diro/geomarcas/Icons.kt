@@ -29,9 +29,8 @@ object Icons {
     fun open(ctx: Context) { app = ctx }
 
     val all: Map<String, Icon> by lazy {
-        val groupOf = GROUPS.flatMap { (g, l) -> l.map { it.first to g } }.toMap()
         fun icon(name: String, glyph: String, drawable: Int, cats: List<String>, words: String) =
-            Icon(name, glyph, drawable, listOfNotNull(groupOf[name]) + cats, "${name.replace('-', ' ')} $words ${LABELS[name].orEmpty()} ${groupOf[name].orEmpty()}")
+            Icon(name, glyph, drawable, listOfNotNull(groupOf(name)) + cats, "${name.replace('-', ' ')} $words ${LABELS[name].orEmpty()} ${groupOf(name).orEmpty()}")
         val map = LinkedHashMap<String, Icon>(10_000)
         OWN.forEach { (n, id) -> map[n] = icon(n, "", id, emptyList(), "") }
         app.assets.open("icons.tsv").bufferedReader().useLines { lines ->
@@ -87,7 +86,7 @@ object Icons {
     /** Los que salen en el formulario, por grupos y con nombre. */
     val GROUPS = linkedMapOf(
         "Postes y estructuras" to listOf(
-            "poste-concreto" to "Poste de concreto", "poste-madera" to "Poste de madera", "poste-metalico" to "Poste metálico", "poste-transformador" to "Poste con transformador",
+            "poste-concreto" to "Poste de concreto", "poste-transformador" to "Poste con transformador", "poste-madera" to "Poste de madera", "poste-metalico" to "Poste metálico",
             "estructura-h" to "Estructura en H", "cruceta" to "Cruceta", "retenida" to "Retenida o templete", "transmission-tower" to "Torre",
             "luminaria" to "Luminaria", "camara-subterranea" to "Cámara subterránea"
         ),
@@ -127,6 +126,8 @@ object Icons {
         )
     )
     val LABELS: Map<String, String> = GROUPS.values.flatten().toMap()
+    private val GROUP_OF = GROUPS.flatMap { (g, l) -> l.map { it.first to g } }.toMap()
+    fun groupOf(icon: String): String? = GROUP_OF[icon]
 }
 
 fun Activity.pickIcon(onPick: (String) -> Unit) {

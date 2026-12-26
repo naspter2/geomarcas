@@ -83,6 +83,15 @@ def crash():
 def swipe(x1, y1, x2, y2, ms=400): sh(f'input swipe {x1} {y1} {x2} {y2} {ms}'); time.sleep(1)
 
 
+def scroll(s, up=False, **k):
+    """Baja (o sube) por la pantalla hasta que aparezca el texto."""
+    for _ in range(9):
+        n = find(s, wait=0, **k)
+        if n is not None and 260 < center(n)[1] < 2050: return n
+        swipe(540, 900 if up else 1500, 540, 1500 if up else 900)
+    return need(s, wait=1, **k)
+
+
 adb('wait-for-device')
 sh('settings put system screen_off_timeout 1800000')
 adb('install', '-r', '-g', sys.argv[1], check=True)
@@ -97,7 +106,11 @@ tap('Tomar punto GPS preciso'); time.sleep(8); shot('02-midiendo')
 need('Listo. Ya puedes', wait=60); shot('03-medido')
 tap('Usar este punto')
 write('Ej.: Poste 14', 'Poste 14'); write('Notas del sitio', 'Transformador en la esquina'); write('Sin carpeta', 'Zona Norte/Postes'); shot('04-formulario')
-swipe(540, 1700, 540, 700); tap('Grupo Transformadores'); shot('05-iconos')
+scroll('Buscar entre'); shot('05-iconos')
+scroll('Nivel de tensión')
+if find('Capacidad kVA', wait=0): raise SystemExit('Un poste sin transformador no debe pedir kVA')
+x, y = center(scroll('Equipos en el poste', up=True, exact=True)); sh(f'input tap {x} {y + 110}'); need('Pararrayos'); tap('Transformador', exact=True); tap('Pararrayos', exact=True); shot('05b-equipos'); tap('Listo', exact=True)
+scroll('Capacidad kVA'); shot('05c-datos-transformador'); scroll('Icono Poste con transformador, elegido', up=True); scroll('Buscar entre')
 tap('Buscar entre'); need('Elige un icono'); write('Buscar: poste', 'poste'); shot('06-buscar-icono'); tap('Poste con transformador')
 tap('Guardar', exact=True); need('Error estimado'); time.sleep(3); shot('07-punto')
 tap('Cerrar', exact=True)
@@ -151,15 +164,15 @@ for kind, ext in (('KMZ con fotos', 'kmz'), ('KML (Google', 'kml'), ('CSV para E
 sh('input keyevent 4'); time.sleep(1)
 
 # Ajustes: campos propios
-tap('Ajustes', exact=True); shot('21-ajustes'); tap('Agregar campo'); tap('Teléfono'); write('Nombre. Ej.', 'Contacto'); tap('Guardar', exact=True); need('Editar campo Contacto')
-tap('Usar campos de red'); tap('Agregar', exact=True); need('Editar campo Capacidad')
-[swipe(540, 1900, 540, 500) for _ in range(3)]; shot('22-ajustes-hoja'); tap('Probar y subir ahora'); need('Falta la dirección'); sh('input keyevent 4'); time.sleep(1)
+tap('Ajustes', exact=True); shot('21-ajustes'); scroll('Agregar campo'); shot('21b-campos'); tap('Agregar campo'); tap('Teléfono'); write('Nombre. Ej.', 'Contacto'); tap('Guardar', exact=True); scroll('Editar campo Contacto')
+scroll('Quitar campo NIC'); tap('Quitar campo NIC'); tap('Quitar', exact=True); scroll('Poner los campos'); tap('Poner los campos'); tap('Agregar', exact=True); scroll('Editar campo NIC')
+scroll('Probar y subir ahora'); shot('22-ajustes-hoja'); tap('Probar y subir ahora'); need('Falta la dirección'); sh('input keyevent 4'); time.sleep(1)
 
 # Buscar coordenadas, tema oscuro y reabrir: los datos siguen ahí
 tap('Lugar, punto o coord'); sh("input text '10.4631,-73.2532'"); sh('input keyevent 66'); time.sleep(3)
 sh('cmd uimode night yes'); time.sleep(4); shot('23-oscuro')
 sh(f'am force-stop {PKG}'); sh(f'am start -W -n {PKG}/.MainActivity'); need('Tomar punto GPS preciso', wait=30)
 tap('Lista de puntos'); need('Lote'); need('Ruta 20'); shot('24-lista-oscuro')
-tap('Poste 14', exact=True); tap('Editar', exact=True); swipe(540, 1700, 540, 700); shot('25-campos'); tap('Capacidad kVA') if find('Capacidad kVA', wait=2) else None
+tap('Poste 14', exact=True); tap('Editar', exact=True); scroll('Transformador, Pararrayos'); shot('25-campos')
 crash()
 print('OK: recorrido completo')

@@ -54,7 +54,7 @@ class SettingsActivity : Activity() {
             head("Tomar puntos"),
             labeled("Tu nombre", user, "Queda anotado en cada punto que tomes."),
             labeled("Campos propios", column(fieldList, button("Agregar campo", R.drawable.ic_mas) { editField(null) },
-                button("Usar campos de red eléctrica", R.drawable.ic_lista) { electricFields() }.apply { layoutParams = lp(MATCH, WRAP, t = 8) }), "Salen en el formulario, en el Google Sheet y en las exportaciones."),
+                button("Poner los campos de red eléctrica", R.drawable.ic_lista) { electricFields() }.apply { layoutParams = lp(MATCH, WRAP, t = 8) }), "Salen en el formulario, en el Google Sheet y en las exportaciones."),
             labeled("Lecturas para el punto preciso", readings, "Más lecturas quitan saltos, pero no bajan el error por debajo de lo que da el chip."),
             labeled("Formato de coordenadas", format),
             head("Google Sheet"),
@@ -77,7 +77,7 @@ class SettingsActivity : Activity() {
     private fun drawFields() {
         fieldList.removeAllViews()
         for (f in Store.fields) fieldList.addView(row(
-            column(text(f.name, 16f), text(f.type.label + if (f.type == FieldType.CHOICE) ": " + f.options.joinToString(", ") else "", 13f, R.color.muted)).apply { layoutParams = lp(0, WRAP, 1f) },
+            column(text(f.name, 16f), text(f.type.label + (if (f.options.isNotEmpty()) ": " + f.options.joinToString(", ") else "") + (if (f.groups.isNotEmpty()) "\nSale en: " + f.groups.joinToString(", ") else ""), 13f, R.color.muted)).apply { layoutParams = lp(0, WRAP, 1f) },
             iconButton(R.drawable.ic_editar, "Editar campo ${f.name}") { editField(f) },
             iconButton(R.drawable.ic_borrar, "Quitar campo ${f.name}", R.color.bad) {
                 confirm("¿Quitar «${f.name}»?", "Los puntos que ya lo tienen conservan el dato.", "Quitar") { Store.fields = Store.fields - f; drawFields() }
@@ -96,15 +96,16 @@ class SettingsActivity : Activity() {
         val name = input("Nombre. Ej.: NIC", old?.name.orEmpty())
         val options = input("Opciones separadas por coma", old?.options.orEmpty().joinToString(", "))
         val body = column(name).apply { setPadding(dp(20), dp(12), dp(20), 0) }
-        if (type == FieldType.CHOICE) body.addView(options, lp(MATCH, WRAP, t = 10))
+        val list = type == FieldType.CHOICE || type == FieldType.MULTI
+        if (list) body.addView(options, lp(MATCH, WRAP, t = 10))
         AlertDialog.Builder(this).setTitle(type.label).setView(body).setNegativeButton("Cancelar", null).setPositiveButton("Guardar") { _, _ ->
-            val f = Field(name.text.toString().trim(), type, options.text.split(',').map { it.trim() }.filter { it.isNotEmpty() })
+            val f = Field(name.text.toString().trim(), type, if (list) splitOptions(options.text.toString()) else emptyList(), old?.groups.orEmpty())
             val others = Store.fields.filter { it.name != old?.name }
             when {
                 f.name.isEmpty() -> toast("El campo necesita un nombre")
                 f.name.lowercase() in RESERVED -> toast("La app ya usa «${f.name}». Elige otro nombre")
                 others.any { it.name.equals(f.name, true) } -> toast("Ya hay un campo «${f.name}»")
-                type == FieldType.CHOICE && f.options.size < 2 -> toast("Escribe al menos dos opciones, separadas por coma")
+                list && f.options.size < 2 -> toast("Escribe al menos dos opciones, separadas por coma")
                 else -> { Store.fields = if (old == null) others + f else Store.fields.map { if (it.name == old.name) f else it }; drawFields() }
             }
         }.show()

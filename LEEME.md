@@ -35,6 +35,13 @@ En **Ajustes > Configurar otro celular > Compartir** se manda un mensaje por Wha
 - Puedes agregar columnas y cambiarlas de orden. No cambies los nombres de las que crea la app.
 - Las fotos no suben a la hoja: salen en el KMZ.
 
+## Datos de cada punto
+El formulario muestra los campos según el icono: un poste pide altura y equipos; un transformador, MT, kVA y fases; un usuario, medidor y NIC.
+
+En **Equipos en el poste** se marcan todos los que tenga. Al marcar Transformador, el icono cambia y salen los datos del transformador en el mismo punto.
+
+Los campos se cambian, quitan o agregan en Ajustes.
+
 ## Medir entre marcadores
 Toca un marcador y **Medir desde aquí**, o **Medir > Distancia**, y ve tocando los siguientes. Muestra cada tramo, el total y el error.
 

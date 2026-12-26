@@ -49,6 +49,7 @@ class EditActivity : Activity() {
     private lateinit var folder: AutoCompleteTextView
     private var radius: EditText? = null
     private val fields = LinkedHashMap<String, EditText>()
+    private val fieldRows = LinkedHashMap<Field, View>()
     private lateinit var colorRow: LinearLayout
     private lateinit var iconRow: LinearLayout
     private lateinit var groupRow: LinearLayout
@@ -70,7 +71,7 @@ class EditActivity : Activity() {
             f.setAdapter(ArrayAdapter(this, android.R.layout.simple_dropdown_item_1line, Store.folders))
         }
         colorRow = row(); iconRow = row().apply { setGravity(Gravity.TOP) }; groupRow = row(); photoRow = row()
-        group = Icons.GROUPS.entries.firstOrNull { g -> g.value.any { it.first == item.icon } }?.key ?: "Generales"
+        group = Icons.groupOf(item.icon) ?: "Generales"
 
         val form = column(labeled("Título", title), labeled("Descripción", desc), labeled("Carpeta", folder, "Nueva o existente. Con / haces subcarpetas: Zona Norte/Postes"))
         if (item.type == Type.CIRCLE) {
@@ -81,11 +82,15 @@ class EditActivity : Activity() {
         val defined = if (item.type == Type.POINT) Store.fields else emptyList()
         for (f in defined + item.fields.keys.filter { k -> defined.none { it.name == k } }.map { Field(it, FieldType.TEXT) }) {
             fields[f.name] = fieldInput(f, item.fields[f.name].orEmpty())
-            form.addView(labeled(f.name, fields[f.name]!!))
+            fieldRows[f] = labeled(f.name, fields[f.name]!!)
         }
+        val fieldBox = column(*fieldRows.values.toTypedArray())
+        if (item.type != Type.POINT) form.addView(fieldBox)
         form.addView(labeled("Color", HorizontalScrollView(this).apply { addView(colorRow) }))
         if (item.type == Type.POINT) form.addView(labeled("Icono", column(HorizontalScrollView(this).apply { addView(groupRow); isHorizontalScrollBarEnabled = false }, HorizontalScrollView(this).apply { addView(iconRow) },
-            button("Buscar entre ${Icons.all.size} iconos", R.drawable.ic_buscar) { pickIcon { item = item.copy(icon = it); drawIcons() } }.apply { layoutParams = lp(MATCH, WRAP, t = 6) })))
+            button("Buscar entre ${Icons.all.size} iconos", R.drawable.ic_buscar) { pickIcon { group = Icons.groupOf(it) ?: group; pickedIcon(it) } }.apply { layoutParams = lp(MATCH, WRAP, t = 6) })))
+        // Primero qué es, y debajo los datos de eso.
+        if (item.type == Type.POINT) form.addView(fieldBox)
         form.addView(labeled("Fotos", column(
             HorizontalScrollView(this).apply { addView(photoRow) },
             row(button("Tomar foto", R.drawable.ic_camara) { takePhoto() }.apply { layoutParams = lp(0, WRAP, 1f, r = 8) },
@@ -99,7 +104,8 @@ class EditActivity : Activity() {
             ScrollView(this).apply { addView(form); layoutParams = lp(MATCH, 0, 1f) },
             button("Guardar", R.drawable.ic_guardar, primary = true) { save() }.apply { layoutParams = lp(MATCH, 52, l = 14, t = 8, r = 14, b = 14) }
         ))
-        drawColors(); drawIcons(); drawPhotos()
+        drawColors(); drawPhotos()
+        pickedIcon(item.icon)
     }
 
     private fun fieldInput(f: Field, value: String): EditText {
@@ -116,6 +122,14 @@ class EditActivity : Activity() {
         when (f.type) {
             FieldType.YESNO -> options(listOf("Sí", "No"))
             FieldType.CHOICE -> options(f.options)
+            FieldType.MULTI -> picker {
+                val now = splitOptions(e.text.toString())
+                val all = (f.options + now).distinct()
+                val marks = BooleanArray(all.size) { all[it] in now }
+                AlertDialog.Builder(this).setTitle(f.name).setMultiChoiceItems(all.toTypedArray(), marks) { _, i, on -> marks[i] = on }
+                    .setPositiveButton("Listo") { _, _ -> e.setText(all.filterIndexed { i, _ -> marks[i] }.joinToString(", ")); equipmentChanged(f) }
+                    .setNegativeButton("Cancelar", null).show()
+            }
             FieldType.DATE -> picker {
                 val c = Calendar.getInstance()
                 DatePickerDialog(this, { _, y, m, d -> e.setText("%04d-%02d-%02d".format(Locale.US, y, m + 1, d)) }, c.get(Calendar.YEAR), c.get(Calendar.MONTH), c.get(Calendar.DAY_OF_MONTH)).show()
@@ -137,6 +151,23 @@ class EditActivity : Activity() {
         out.putString("foto", cameraFile)
     }
 
+    /** Al marcar Transformador en un poste, el icono pasa a ser el de poste con transformador, y al quitarlo vuelve. */
+    private fun equipmentChanged(f: Field) {
+        if (f.name != EQUIPMENT) return
+        val has = TRANSFORMER in splitOptions(fields.getValue(EQUIPMENT).text.toString())
+        if (has && item.icon in listOf("poste-concreto", "poste-madera", "poste-metalico")) { poleIcon = item.icon; item = item.copy(icon = "poste-transformador") }
+        else if (!has && item.icon == "poste-transformador") item = item.copy(icon = poleIcon)
+        drawIcons()
+    }
+    private var poleIcon = "poste-concreto"
+
+    private fun showFields() {
+        val equipment = fields[EQUIPMENT]?.text?.toString().orEmpty()
+        val g = Icons.groupOf(item.icon)
+        for ((f, row) in fieldRows)
+            row.visibility = if (item.type != Type.POINT || f.appliesTo(g, equipment) || fields.getValue(f.name).text.isNotEmpty()) View.VISIBLE else View.GONE
+    }
+
     private fun drawColors() {
         colorRow.removeAllViews()
         for (c in COLORS) colorRow.addView(View(this).apply {
@@ -145,6 +176,16 @@ class EditActivity : Activity() {
             isFocusable = true
             setOnClickListener { item = item.copy(color = c); drawColors(); drawIcons() }
         }, lp(44, 44, r = 8))
+    }
+
+    /** Elegir el icono de poste con transformador marca también el equipo, para que el dato quede en la tabla. */
+    private fun pickedIcon(name: String) {
+        item = item.copy(icon = name)
+        fields[EQUIPMENT]?.let { e ->
+            val now = splitOptions(e.text.toString())
+            if (name == "poste-transformador" && TRANSFORMER !in now) e.setText((listOf(TRANSFORMER) + now).joinToString(", "))
+        }
+        drawIcons()
     }
 
     private fun drawIcons() {
@@ -176,9 +217,10 @@ class EditActivity : Activity() {
                 addView(text(label, 12f, if (on) R.color.ink else R.color.muted, bold = on).apply { gravity = Gravity.CENTER_HORIZONTAL; maxLines = 2 }, lp(MATCH, WRAP, t = 2))
                 contentDescription = "Icono $label" + if (on) ", elegido" else ""
                 isFocusable = true
-                setOnClickListener { item = item.copy(icon = name); drawIcons() }
+                setOnClickListener { pickedIcon(name) }
             }, lp(84, WRAP, r = 2))
         }
+        showFields()
     }
 
     private fun drawPhotos() {

@@ -38,6 +38,10 @@ fun main() {
 
     near(distanceError(3.0, 4.0), 5.0, 1e-9, "error de una distancia")
     check(ELECTRIC_FIELDS.none { it.name.lowercase() in RESERVED } && decodeFields(encodeFields(ELECTRIC_FIELDS)) == ELECTRIC_FIELDS)
+    check(ELECTRIC_FIELDS.all { f -> f.options.none { ',' in it } }) // la coma separa las opciones marcadas
+    fun shown(group: String, equipment: String = "") = ELECTRIC_FIELDS.filter { it.appliesTo(group, equipment) }.map { it.name }
+    check("Capacidad kVA" !in shown(POLES) && "Capacidad kVA" in shown(POLES, "Pararrayos, Transformador") && "MT del transformador" in shown(TRANSFORMERS))
+    check("Altura del poste" !in shown("Medición y usuarios") && "NIC" in shown("Medición y usuarios") && "NIC" !in shown(POLES, TRANSFORMER))
 
     // Coordenadas
     check(formatCoords(v, 0) == "10.463100, -73.253200")
