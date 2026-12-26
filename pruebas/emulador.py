@@ -22,7 +22,8 @@ def gps():
         i += 1
         pos[0] += moving[0]
         j = ((i * 7) % 5 - 2) * 4e-6
-        adb('emu', 'geo', 'fix', f'{pos[1] + j:.6f}', f'{pos[0] - j:.6f}', '169', '14')
+        r = adb('emu', 'geo', 'fix', f'{pos[1] + j:.6f}', f'{pos[0] - j:.6f}', '169', '14')
+        if i % 40 == 1: print('gps', pos, r.strip(), flush=True)
         time.sleep(0.8)
 
 
