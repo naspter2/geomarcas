@@ -505,7 +505,7 @@ class MainActivity : Activity(), LocationListener {
             if (it == 0) capture("Quédate quieto sobre «${item.name}»", { showItem(item) }) { q -> apply(q.pos, q) }
             else {
                 showIdle()
-                toast("Mueve el mapa hasta que la mira quede en el sitio y toca Mover aquí")
+                toast("Pon la mira en el sitio y toca Mover aquí")
                 panel.addView(button("Mover aquí", R.drawable.ic_listo, primary = true) { apply(map.center, null) }, 0, lp(MATCH, WRAP, b = 8))
             }
         }

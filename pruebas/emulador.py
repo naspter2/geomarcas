@@ -137,7 +137,7 @@ tap('Lista de puntos'); need('Zona Norte'); shot('16-lista')
 x, y = center(need('Poste 14')); sh(f'input swipe {x} {y} {x} {y} 900'); time.sleep(1.5); need('Copiar a otra carpeta'); shot('17-lote')
 tap('Copiar a otra carpeta'); write('Carpeta. Con /', 'Copia'); tap('Copiar', exact=True); need('Copia  ·  1'); shot('17b-copiado')
 tap('Ordenar y más opciones'); tap('Buscar duplicados'); shot('18-duplicados'); tap('Buscar', exact=True); need('1 elegidos', exact=True); shot('19-duplicado-elegido')
-tap('Borrar elegidos'); tap('Borrar 1'); time.sleep(1)
+tap('Borrar elegidos'); tap('Borrar 1', exact=True); time.sleep(1.5); shot('19b-borrado')
 if sum(n.get('text') == 'Poste 14' for n in nodes()) != 1: raise SystemExit('Debía quedar un solo Poste 14')
 for kind, ext in (('KMZ con fotos', 'kmz'), ('KML (Google', 'kml'), ('CSV para Excel', 'csv')):
     tap('Exportar', exact=True); tap(kind); need('Guardar en el celular'); shot('20-exportar-' + ext)
@@ -153,7 +153,7 @@ sh('input keyevent 4'); time.sleep(1)
 # Ajustes: campos propios
 tap('Ajustes', exact=True); shot('21-ajustes'); tap('Agregar campo'); tap('Teléfono'); write('Nombre. Ej.', 'Contacto'); tap('Guardar', exact=True); need('Editar campo Contacto')
 tap('Usar campos de red'); tap('Agregar', exact=True); need('Editar campo Capacidad')
-swipe(540, 1900, 540, 500); shot('22-ajustes-hoja'); tap('Probar y subir ahora'); need('Falta la dirección'); sh('input keyevent 4'); time.sleep(1)
+[swipe(540, 1900, 540, 500) for _ in range(3)]; shot('22-ajustes-hoja'); tap('Probar y subir ahora'); need('Falta la dirección'); sh('input keyevent 4'); time.sleep(1)
 
 # Buscar coordenadas, tema oscuro y reabrir: los datos siguen ahí
 tap('Lugar, punto o coord'); sh("input text '10.4631,-73.2532'"); sh('input keyevent 66'); time.sleep(3)

@@ -89,7 +89,7 @@ class ListActivity : Activity() {
         ).apply { setPadding(dp(4), dp(4), dp(4), dp(4)) }
         setContentView(column(
             normalBar, pickBar,
-            row(button("Exportar", R.drawable.ic_exportar, primary = true) { export(shown(), "GeoMarcas") }.apply { layoutParams = lp(0, WRAP, 1f, r = 8) },
+            row(button("Exportar", R.drawable.ic_exportar, primary = true) { export(if (picked.isEmpty()) shown() else pickedItems(), "GeoMarcas") }.apply { layoutParams = lp(0, WRAP, 1f, r = 8) },
                 button("Importar", R.drawable.ic_importar) { pickFile() }.apply { layoutParams = lp(0, WRAP, 1f) }).apply { layoutParams = lp(MATCH, WRAP, l = 14, r = 14) },
             filter.apply { layoutParams = lp(MATCH, WRAP, l = 14, t = 8, r = 14, b = 8) },
             empty, list
@@ -220,7 +220,7 @@ class ListActivity : Activity() {
 
     private fun findDuplicates() {
         val marks = booleanArrayOf(true, false, false, false)
-        AlertDialog.Builder(this).setTitle("Son duplicados si tienen…")
+        AlertDialog.Builder(this).setTitle("Buscar repetidos. Queda el más reciente")
             .setMultiChoiceItems(Same.values().map { it.label }.toTypedArray(), marks) { _, i, on -> marks[i] = on }
             .setPositiveButton("Buscar") { _, _ ->
                 val by = Same.values().filterIndexed { i, _ -> marks[i] }.toSet()
@@ -228,7 +228,7 @@ class ListActivity : Activity() {
                 val extra = duplicates(shown(), by)
                 if (extra.isEmpty()) toast("No hay duplicados")
                 // Quedan elegidos, no borrados: se revisan antes de borrar.
-                else { picked.clear(); picked += extra.map { it.id }; rebuild(); toast("${extra.size} repetidos quedaron elegidos; de cada grupo se dejó el más reciente. Revísalos y toca borrar") }
+                else { picked.clear(); picked += extra.map { it.id }; rebuild(); toast("Elegidos ${extra.size} repetidos. Revísalos y toca borrar") }
             }.setNegativeButton("Cancelar", null).show()
     }
 
