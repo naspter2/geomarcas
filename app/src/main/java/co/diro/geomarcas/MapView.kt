@@ -12,6 +12,7 @@ import android.view.GestureDetector
 import android.view.MotionEvent
 import android.view.ScaleGestureDetector
 import android.view.View
+import android.view.ViewGroup
 import android.view.animation.DecelerateInterpolator
 import android.widget.OverScroller
 import kotlin.math.*
@@ -249,6 +250,8 @@ class MapView(ctx: Context) : View(ctx) {
         // Las cortas primero: son las que tienen menos lugares donde escribir.
         val lines = items.filter { it.type == Type.LINE }.sortedWith(compareBy({ it !== chosen }, { it.length }))
         lines.forEach { if (it.pts.size <= 60) for (i in 1 until it.pts.size) room.lines += segment(it, i - 1, i) }
+        // Debajo de los botones no se lee nada.
+        if (!clean) (parent as? ViewGroup)?.let { p -> for (i in 0 until p.childCount) p.getChildAt(i).let { if (it !== this && it.visibility == VISIBLE) room.add(it.x + it.width / 2f, it.y + it.height / 2f, it.width.toFloat(), it.height.toFloat()) } }
         if (chosen?.type == Type.POINT) pointLabel(chosen)
         draft?.let(::spanLabels)
         if (pinned.size <= 150) pinned.forEach { if (it !== chosen) pointLabel(it) }

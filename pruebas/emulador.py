@@ -214,7 +214,7 @@ scroll('Probar y subir ahora'); shot('22-ajustes-hoja'); tap('Probar y subir aho
 
 # En vivo: se conecta a la hoja, y ve lo que guarda otro inspector sin tocar nada
 write('https://script.google', 'http://10.0.2.2:8080/exec'); write('La misma CLAVE', 's3'); scroll('Ver los puntos de todo el equipo'); tap('Ver los puntos de todo el equipo')
-scroll('Ej.: Juan Poveda', up=True); write('Ej.: Juan Poveda', 'Juan'); scroll('Probar y subir ahora'); tap('Probar y subir ahora'); need('Se subieron'); shot('22b-conectado')
+scroll('Probar y subir ahora'); tap('Probar y subir ahora'); need('Se subieron'); shot('22b-conectado')
 print('En la hoja:', sorted(f['titulo'] for f in sheet().values()))
 sh('input keyevent 4'); need('En vivo'); time.sleep(4)
 inspector(titulo='Poste HT 1'); t = time.time(); need('Poste HT 1 · Ana', wait=60); print(f'Llegó en {time.time() - t:.0f} s'); shot('22c-en-vivo')
