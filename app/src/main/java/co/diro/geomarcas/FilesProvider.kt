@@ -22,7 +22,7 @@ import kotlin.math.max
 fun photosDir(ctx: Context) = File(ctx.filesDir, "photos").apply { mkdirs() }
 fun exportDir(ctx: Context) = File(ctx.cacheDir, "export").apply { mkdirs() }
 
-fun shareUri(f: File): Uri = Uri.parse("content://co.diro.geomarcas.files/${f.parentFile!!.name}/${Uri.encode(f.name)}")
+fun shareUri(f: File): Uri = Uri.parse("content://co.juan.poveda.files/${f.parentFile!!.name}/${Uri.encode(f.name)}")
 
 /** Entrega fotos y exportaciones a otras apps (cámara, WhatsApp...) solo con el permiso puntual de cada envío. */
 class FilesProvider : ContentProvider() {

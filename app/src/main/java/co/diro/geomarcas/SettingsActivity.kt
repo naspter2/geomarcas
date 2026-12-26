@@ -71,7 +71,8 @@ class SettingsActivity : Activity() {
             head("Configurar otro celular"),
             text("Manda la dirección, la clave y los campos por WhatsApp. Quien la reciba copia el mensaje completo y toca Pegar configuración. Lleva la clave: mándala solo a tu equipo.", 14f, R.color.muted).apply { setPadding(0, dp(8), 0, dp(12)) },
             row(button("Compartir", R.drawable.ic_compartir) { shareConfig() }.apply { contentDescription = "Compartir configuración"; layoutParams = lp(0, WRAP, 1f, r = 8) },
-                button("Pegar configuración", R.drawable.ic_copiar) { pasteConfig() }.apply { layoutParams = lp(0, WRAP, 1.4f) })
+                button("Pegar configuración", R.drawable.ic_copiar) { pasteConfig() }.apply { layoutParams = lp(0, WRAP, 1.4f) }),
+            button("Acerca de GeoMarcas", R.drawable.ic_info) { startActivity(Intent(this, AboutActivity::class.java)) }.apply { layoutParams = lp(MATCH, WRAP, t = 28) }
         ).apply { setPadding(dp(16), 0, dp(16), dp(32)) }
         setContentView(column(topBar("Ajustes"), ScrollView(this).apply { addView(form); layoutParams = lp(MATCH, 0, 1f) }))
         showStatus(); drawFields()

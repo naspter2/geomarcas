@@ -90,7 +90,7 @@ class Tiles(ctx: Context, private val onReady: () -> Unit) {
         var retryIn = 20_000L
         try {
             val c = URL(s.url(z, x, y)).openConnection() as HttpURLConnection
-            c.setRequestProperty("User-Agent", "GeoMarcas/1.0 (Android; co.diro.geomarcas)")
+            c.setRequestProperty("User-Agent", "GeoMarcas/1.0 (Android; co.juan.poveda)")
             c.connectTimeout = 10_000; c.readTimeout = 15_000
             try {
                 if (c.responseCode == 200) {

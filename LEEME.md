@@ -91,7 +91,7 @@ Calles y topográfico (OpenStreetMap), satélite (Esri): gratis, sin clave. Sus 
 ## Compilar
 Para bajar el código completo: `git clone --recurse-submodules https://github.com/naspter2/geomarcas`
 
-Cada cambio en `main` compila en GitHub (**Actions**) y recorre la app en un Android emulado con capturas.
+Cada cambio en `main` compila en GitHub (**Actions**) y recorre la app en un Android emulado con capturas. Con `[sin simular]` en el mensaje del commit, solo compila.
 La llave de firma `app/geomarcas.jks` no está en el repositorio. Guárdala: sin ella no se puede actualizar la app sin desinstalarla.
 
 ## Licencias

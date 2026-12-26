@@ -1,7 +1,7 @@
 """Recorre la app en un Android emulado con GPS simulado, toma capturas y falla si algo se cierra o no aparece."""
 import atexit, io, json, os, re, subprocess, sys, threading, time, urllib.request, zipfile, xml.etree.ElementTree as ET
 
-PKG = 'co.diro.geomarcas'
+PKG = 'co.juan.poveda'
 os.makedirs('capturas', exist_ok=True)
 pos = [10.46310, -73.25320]
 moving = [0.0]
@@ -120,7 +120,7 @@ sh('settings put system screen_off_timeout 1800000')
 adb('install', '-r', '-g', sys.argv[1], check=True)
 adb('logcat', '-c')
 threading.Thread(target=gps, daemon=True).start()
-sh(f'am start -W -n {PKG}/.MainActivity')
+sh(f'am start -W -n {PKG}/co.diro.geomarcas.MainActivity')
 need('Tomar punto GPS preciso', wait=40)
 need('GPS ±', wait=60); time.sleep(12); shot('01-mapa')
 
@@ -248,7 +248,7 @@ def goto(coords):
 print('Satélite con señal:', detail('26-satelite-con-senal'))
 tap('Cambiar mapa'); tap('Descargar Colombia'); tap('Bajar también'); time.sleep(12)
 sh('svc wifi disable'); sh('svc data disable'); time.sleep(4)
-sh(f'am force-stop {PKG}'); sh(f'am start -W -n {PKG}/.MainActivity'); need('Tomar punto GPS preciso', wait=30); time.sleep(6)
+sh(f'am force-stop {PKG}'); sh(f'am start -W -n {PKG}/co.diro.geomarcas.MainActivity'); need('Tomar punto GPS preciso', wait=30); time.sleep(6)
 n = detail('27-satelite-sin-senal'); print('Satélite sin señal:', n)
 if n < 2000: raise SystemExit('El satélite que ya se había visto no se ve sin señal')
 goto('43.7384,7.4246'); n = detail('28-calles-sin-senal'); print('Calles descargadas, sin señal, debajo del satélite:', n)
@@ -260,7 +260,7 @@ tap('Cambiar mapa'); tap('Satélite con nombres'); tap('Cambiar mapa'); tap('Ver
 # Buscar coordenadas, tema oscuro y reabrir: los datos siguen ahí
 goto('10.4631,-73.2532')
 sh('cmd uimode night yes'); time.sleep(4); shot('23-oscuro')
-sh(f'am force-stop {PKG}'); sh(f'am start -W -n {PKG}/.MainActivity'); need('Tomar punto GPS preciso', wait=30)
+sh(f'am force-stop {PKG}'); sh(f'am start -W -n {PKG}/co.diro.geomarcas.MainActivity'); need('Tomar punto GPS preciso', wait=30)
 tap('Lista de puntos'); scroll('Lote'); scroll('Ruta 20'); shot('24-lista-oscuro'); scroll('Poste 14', up=True, exact=True)
 tap('Poste 14', exact=True); tap('Editar', exact=True); scroll('Transformador, Pararrayos'); shot('25-campos')
 
