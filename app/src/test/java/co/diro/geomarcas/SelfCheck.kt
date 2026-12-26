@@ -144,6 +144,12 @@ fun main() {
     check(exportName("Valledupar/HT 5501", "12345", " Juan  Poveda ") == "Valledupar - HT 5501_MT 12345_Juan Poveda" && exportName("", "MT-9/8", "") == "GeoMarcas_MT-9 8") { exportName("", "MT-9/8", "") }
     check(commonFolder(poles) == "" && commonFolder(poles.filter { it.isIn("HT 1") }) == "HT 1" && commonFolder(listOf(poles[3])) == "HT 1/Norte")
     check("<Document><name>HT 1 · MT 5 &amp; 6</name>" in toKml(poles, title = "HT 1 · MT 5 & 6"))
+    // Letreros: al lado de la línea, y nunca uno encima de otro
+    check(besideLine(0f, 0f, 100f, 0f, 40f, 16f, 4f).take(2) == listOf(50f to -12f, 50f to 12f)) { besideLine(0f, 0f, 100f, 0f, 40f, 16f, 4f) }
+    check(besideLine(0f, 100f, 0f, 0f, 40f, 16f, 4f).take(2) == listOf(24f to 50f, -24f to 50f)) { besideLine(0f, 100f, 0f, 0f, 40f, 16f, 4f) }
+    val room = Room().apply { add(50f, -12f, 40f, 16f) }
+    val spots = besideLine(0f, 0f, 100f, 0f, 40f, 16f, 4f)
+    check(room.place(spots, 40f, 16f) == 50f to 12f && room.place(spots, 40f, 16f) == null) { "dos letreros montados" }
     java.io.File("/tmp/linea.kml").takeIf { System.getenv("GUARDAR_KML") != null }?.writeText(toKml(listOf(grown), kmz = true))
     check(CONDUCTORS.keys == CALIBERS.keys && CALIBERS.values.flatten().none { ',' in it })
     val old = listOf(Field("NIC", FieldType.TEXT), Field(VOLTAGE, FieldType.CHOICE, listOf("13.2 kV"), listOf(POLES)))

@@ -54,6 +54,9 @@ class MapView(ctx: Context) : View(ctx) {
 
     private val tiles = Tiles(ctx) { invalidate() }
     private val pins = HashMap<String, Bitmap>()
+    private val room = Room()
+    private val texts = ArrayList<Triple<String, Float, Float>>()
+    private val pinned = HashSet<String>()
     private val fill = Paint(Paint.ANTI_ALIAS_FLAG)
     private val stroke = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE; strokeJoin = Paint.Join.ROUND; strokeCap = Paint.Cap.ROUND }
     private val label = Paint(Paint.ANTI_ALIAS_FLAG).apply { textSize = 13 * resources.displayMetrics.scaledDensity; textAlign = Paint.Align.CENTER }
@@ -194,9 +197,9 @@ class MapView(ctx: Context) : View(ctx) {
         if (!clean) drawMe(c)
         drawPoints(c)
         drawTrack(c)
-        for (it in items) if (it.type == Type.LINE) drawLineTag(c, it) else if (it.id == selected) drawSpans(c, it)
         draft?.let { drawDraft(c, it) }
-        if (!clean) drawCrosshair(c)
+        drawLabels(c)
+        if (!clean && selected == null) drawCrosshair(c) // con algo elegido, la mira solo taparía su nombre
         drawScale(c)
     }
 
@@ -248,33 +251,62 @@ class MapView(ctx: Context) : View(ctx) {
         c.drawPath(path, stroke)
     }
 
-    /** Largo de cada tramo sobre la línea, si cabe. */
-    private fun drawSpans(c: Canvas, it: Item) {
+    /** Reparte los letreros por importancia: el que no cabe sin tapar otro no sale, y aparece al acercar el mapa. */
+    private fun drawLabels(c: Canvas) {
+        val (first, rest) = items.partition { it.id == selected }
+        val named = rest.filter { it.type == Type.POINT && it.id in pinned }.takeIf { it.size <= 60 }.orEmpty()
+        val lines = rest.filter { it.type == Type.LINE }
+        first.forEach { if (it.type == Type.POINT) pointLabel(it) else { if (it.type == Type.LINE) lineLabel(it); spanLabels(it) } }
+        draft?.let { spanLabels(it, 1) }
+        named.forEach(::pointLabel)
+        lines.forEach(::lineLabel)
+        lines.forEach { spanLabels(it) }
+        texts.forEach { (t, x, y) -> drawLabel(c, t, x, y) }
+        texts.clear(); room.clear(); pinned.clear()
+    }
+
+    /** Pone las líneas de texto en el primer lugar libre. Con [force], en el primero aunque tape algo. */
+    private fun put(lines: List<String>, force: Boolean = false, spots: (w: Float, h: Float) -> List<Pair<Float, Float>>): Boolean {
+        val w = lines.maxOf { label.measureText(it) } + d(6); val h = lines.size * d(16)
+        val all = spots(w, h)
+        val (x, y) = room.place(all, w, h) ?: (if (force) all.firstOrNull()?.also { room.add(it.first, it.second, w, h) } else null) ?: return false
+        lines.forEachIndexed { i, t -> texts += Triple(t, x, y - h / 2 + d(16) * (i + 1) - d(4)) }
+        return true
+    }
+
+    private fun cut(s: String, max: Int) = if (s.length > max) s.take(max - 1) + "…" else s
+
+    private fun pointLabel(it: Item) {
+        val lines = listOfNotNull(it.title.ifBlank { null }, it.fields[TRANSFORMER_MT]?.let { "MT $it" }).map { cut(it, 24) }
+        if (lines.isEmpty()) return
+        val x = sx(it.world[0]); val y = sy(it.world[1]); val big = it.id == selected
+        put(lines, big) { w, h -> val side = w / 2 + d(if (big) 24 else 18); val up = y - d(if (big) 26 else 19); listOf(x to y + h / 2 + d(8), x + side to up, x - side to up) }
+    }
+
+    /** Nombre, largo total y conductor al lado de los tramos más largos que se vean. Si no cabe todo, solo nombre y largo. */
+    private fun lineLabel(it: Item) {
+        val step = max(1, it.pts.size / 200) // en una ruta de miles de puntos basta con mirar algunos
+        val seen = (0 until it.pts.size - step step step).map { i -> floatArrayOf(sx(it.world[i * 2]), sy(it.world[i * 2 + 1]), sx(it.world[(i + step) * 2]), sy(it.world[(i + step) * 2 + 1])) }
+            .filter { (x1, y1, x2, y2) -> (x1 + x2) / 2 in 0f..width.toFloat() && (y1 + y2) / 2 in 0f..height.toFloat() }
+        val active = it.id == selected
+        if (seen.isEmpty() || !active && seen.sumOf { (x1, y1, x2, y2) -> hypot(x2 - x1, y2 - y1).toDouble() } < d(40)) return
+        val longest = seen.sortedByDescending { (x1, y1, x2, y2) -> hypot(x2 - x1, y2 - y1) }.take(5)
+        val name = cut("${it.name} · ${formatLength(it.length)}", 44)
+        val spots = { w: Float, h: Float ->
+            longest.flatMap { (x1, y1, x2, y2) -> besideLine(x1, y1, x2, y2, w, h, d(6)) }.let { all -> all.filter { (x, _) -> x > w / 2 && x < width - w / 2 }.ifEmpty { all } }
+        }
+        if (it.conductor.isEmpty() || !put(listOf(name, cut(it.conductor, 44)), active, spots)) put(listOf(name), active, spots)
+    }
+
+    /** Largo de cada tramo, si cabe. Una línea de un solo tramo ya lo dice en su nombre. */
+    private fun spanLabels(it: Item, from: Int = 2) {
         val n = it.pts.size
-        if (it.type == Type.POINT || it.type == Type.CIRCLE || n > 60) return
+        if (it.type == Type.POINT || it.type == Type.CIRCLE || n > 60 || n <= from) return
         for (i in 0 until if (it.type == Type.POLYGON && n > 2) n else n - 1) {
             val j = (i + 1) % n
             val x1 = sx(it.world[i * 2]); val y1 = sy(it.world[i * 2 + 1]); val x2 = sx(it.world[j * 2]); val y2 = sy(it.world[j * 2 + 1])
-            // Debajo de la línea: encima va el nombre.
-            if (hypot(x2 - x1, y2 - y1) > d(56)) drawLabel(c, formatLength(distance(it.pts[i], it.pts[j])), (x1 + x2) / 2, (y1 + y2) / 2 + d(17))
+            if (hypot(x2 - x1, y2 - y1) > d(30)) put(listOf(formatLength(distance(it.pts[i], it.pts[j])))) { w, h -> besideLine(x1, y1, x2, y2, w, h, d(4)) }
         }
-    }
-
-    /** Nombre, largo total y conductor sobre el tramo más largo que se vea, y el largo de cada tramo debajo. */
-    private fun drawLineTag(c: Canvas, it: Item) {
-        var best = 0f; var x = 0f; var y = 0f
-        val step = max(1, it.pts.size / 200) // en una ruta de miles de puntos basta con mirar algunos
-        for (i in 0 until it.pts.size - step step step) {
-            val x1 = sx(it.world[i * 2]); val y1 = sy(it.world[i * 2 + 1]); val x2 = sx(it.world[(i + step) * 2]); val y2 = sy(it.world[(i + step) * 2 + 1])
-            val mx = (x1 + x2) / 2; val my = (y1 + y2) / 2
-            val len = hypot(x2 - x1, y2 - y1)
-            if (len > best && mx in 0f..width.toFloat() && my in 0f..height.toFloat()) { best = len; x = mx; y = my }
-        }
-        if (best == 0f || best < d(40) && it.id != selected && !it.isRoute) return
-        if (it.pts.size > 2) drawSpans(c, it)
-        val conductor = it.conductor
-        drawLabel(c, "${it.name} · ${formatLength(it.length)}", x, y - d(if (conductor.isEmpty()) 9 else 25), 44)
-        if (conductor.isNotEmpty()) drawLabel(c, conductor, x, y - d(9), 44)
     }
 
     private fun drawPoints(c: Canvas) {
@@ -290,15 +322,11 @@ class MapView(ctx: Context) : View(ctx) {
             val big = it.id == selected
             val b = pin(it.color, it.icon, big)
             c.drawBitmap(b, x - b.width / 2f, y - b.height, null)
-            if (big || visible.size <= 60) {
-                if (it.title.isNotBlank()) drawLabel(c, it.title, x, y + d(20))
-                it.fields[TRANSFORMER_MT]?.let { mt -> drawLabel(c, "MT $mt", x, y + d(if (it.title.isBlank()) 20 else 36)) }
-            }
+            room.add(x, y - b.height / 2f, b.width * 0.8f, b.height * 0.9f); pinned += it.id
         }
     }
 
-    private fun drawLabel(c: Canvas, s: String, x: Float, y: Float, max: Int = 24) {
-        val t = if (s.length > max) s.take(max - 1) + "…" else s
+    private fun drawLabel(c: Canvas, t: String, x: Float, y: Float) {
         label.style = Paint.Style.STROKE; label.strokeWidth = d(3); label.color = 0xF2FFFFFF.toInt(); c.drawText(t, x, y, label)
         label.style = Paint.Style.FILL; label.color = 0xFF16202B.toInt(); c.drawText(t, x, y, label)
     }
@@ -332,7 +360,6 @@ class MapView(ctx: Context) : View(ctx) {
             fill.color = -1; c.drawCircle(sx(it.world[i * 2]), sy(it.world[i * 2 + 1]), d(6), fill)
             fill.color = it.color; c.drawCircle(sx(it.world[i * 2]), sy(it.world[i * 2 + 1]), d(4), fill)
         }
-        drawSpans(c, it)
     }
 
     private fun drawMe(c: Canvas) {
