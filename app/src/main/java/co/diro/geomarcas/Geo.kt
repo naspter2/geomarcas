@@ -30,6 +30,17 @@ fun distance(a: LatLng, b: LatLng): Double {
     return 2 * 6371008.8 * asin(min(1.0, sqrt(h)))
 }
 
+/** El punto que queda a la mitad del recorrido. */
+fun middle(pts: List<LatLng>): LatLng {
+    var left = pathLength(pts) / 2
+    for ((a, b) in pts.zipWithNext()) {
+        val d = distance(a, b)
+        if (d >= left && d > 0) return LatLng(a.lat + (b.lat - a.lat) * left / d, a.lng + (b.lng - a.lng) * left / d)
+        left -= d
+    }
+    return pts.last()
+}
+
 /** Error de una distancia entre dos puntos medidos con GPS: los dos errores se combinan. */
 fun distanceError(a: Double, b: Double) = hypot(a, b)
 

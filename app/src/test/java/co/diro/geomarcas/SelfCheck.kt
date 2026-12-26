@@ -121,5 +121,29 @@ fun main() {
     val defs = listOf(Field("Tensión", FieldType.CHOICE, listOf("13,2 kV", "34,5 kV")), Field("Tel", FieldType.PHONE))
     check(decodeFields(encodeFields(defs)) == defs && decodeFields("").isEmpty())
     check(fromKml("<kml><Placemark><name>Z</name><description>&lt;p&gt;Hola&lt;br&gt;mundo&lt;/p&gt;</description><Point><coordinates>-73,10</coordinates></Point></Placemark></kml>".toByteArray()).items[0].desc == "Hola\nmundo")
+    // Línea completa: sigue a los postes de su carpeta en orden, crece, y no toma medidores ni otras carpetas
+    fun pole(id: String, x: Double, secs: Int, icon: String = "poste-concreto", folder: String = "HT 1") =
+        Item(id = id, icon = icon, folder = folder, pts = listOf(off(x, 0.0).rounded()), created = t + secs * 1000L, updated = t)
+    val poles = listOf(pole("p2", 40.0, 60), pole("p1", 0.0, 0), pole("m", 20.0, 30, "meter-electric"), pole("p3", 90.0, 90, "poste-transformador", "HT 1/Norte"), pole("x", 500.0, 10, folder = "HT 10"))
+    check(supports(poles, "HT 1").map { it.id } == listOf("p1", "p2", "p3"))
+    val full = Item(id = FULL_LINE + "1", type = Type.LINE, folder = "HT 1", title = "Línea completa", pts = supports(poles, "HT 1").take(2).map { it.pts[0] },
+        fields = mapOf(PHASES to "3 fases", MATERIAL to "ACSR", CALIBER to "1/0 AWG"), created = t, updated = t)
+    val grown = followSupports(poles + full).single()
+    near(grown.length, 90.0, 0.05, "línea completa"); check(grown.pts.size == 3 && grown.isFullLine && grown.conductor == "3 fases · ACSR 1/0 AWG") { grown }
+    check(followSupports(poles + grown).isEmpty()) { "no debe reescribirse si nada cambió" }
+    check(followSupports(listOf(poles[0], full)).isEmpty()) { "con un solo poste se conserva la línea" }
+    // Tramo parcial: se mueve con el poste corregido; las rutas no
+    val part = Item(id = "t", type = Type.LINE, title = "Tramo 4", folder = "HT 1", pts = listOf(poles[1].pts[0], poles[0].pts[0]))
+    val route = part.copy(id = "r", fields = mapOf("Duración" to "0:01:00"))
+    check(moveVertices(listOf(part, route, full), poles[0].pts[0], v).single().let { it.id == "t" && it.pts[1] == v })
+    check(nextSpanName(listOf(part), "HT 1") == "Tramo 5" && nextSpanName(listOf(part), "HT 2") == "Tramo 1")
+    near(distance(middle(grown.pts), off(45.0, 0.0)), 0.0, 0.05, "mitad")
+    for (text in listOf(toKml(listOf(grown)), toKml(listOf(grown), kmz = true))) fromKml(text.toByteArray()).let { b -> check(b.items.single().copy(pts = grown.pts) == grown.copy(updated = grown.updated / 1000 * 1000)) { b.items } }
+    fromCsv(toCsv(listOf(grown), true)).items.single().let { check(it.isFullLine && it.pts == grown.pts && it.fields == grown.fields) { it } }
+    java.io.File("/tmp/linea.kml").takeIf { System.getenv("GUARDAR_KML") != null }?.writeText(toKml(listOf(grown), kmz = true))
+    check(CONDUCTORS.keys == CALIBERS.keys && CALIBERS.values.flatten().none { ',' in it })
+    val old = listOf(Field("NIC", FieldType.TEXT), Field(VOLTAGE, FieldType.CHOICE, listOf("13.2 kV"), listOf(POLES)))
+    withLineFields(old).let { f -> check(f.map { it.name } == listOf("NIC", VOLTAGE, PHASES, MATERIAL, CALIBER) && LINES in f[1].groups && withLineFields(f) == f) { f } }
+
     println("OK: todas las pruebas pasaron")
 }

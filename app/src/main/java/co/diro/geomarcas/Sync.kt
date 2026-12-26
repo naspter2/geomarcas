@@ -89,7 +89,8 @@ object Sync {
                 more = json.optBoolean("mas")
                 val next = cursor
                 val changes = List(rows.length()) { rows.getJSONObject(it) }.mapNotNull(::remote)
-                main.post { Store.receive(changes, next) }
+                val last = !more
+                main.post { Store.receive(changes, next, last) }
             }
             if (batch.size < BATCH && !more)
                 return SyncResult(true, (if (sent == 0) "Conectado. Todo está al día" else "Se subieron $sent cambios") + if (team) " · mapa del equipo actualizado" else "")

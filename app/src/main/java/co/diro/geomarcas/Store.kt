@@ -47,12 +47,23 @@ object Store {
             }
             override fun onUpgrade(d: SQLiteDatabase, from: Int, to: Int) = Unit
         }.writableDatabase
+        if (fieldJson.isNotBlank() && !prefs.contains("campos_linea")) fields = withLineFields(fields)
+        prefs.edit().putBoolean("campos_linea", true).apply()
         db.rawQuery("SELECT json FROM items WHERE deleted=0", null).use { while (it.moveToNext()) items += Item.fromJson(JSONObject(it.getString(0))) }
     }
 
     operator fun get(id: String) = items.firstOrNull { it.id == id }
 
     fun save(changed: List<Item>) {
+        val list = changed.map { it.copy(pts = it.pts.map(LatLng::rounded)) }
+        val moved = list.filter { it.type == Type.POINT && !it.deleted }.mapNotNull { n -> this[n.id]?.let { it.pts[0] to n.pts[0] } }.filter { it.first != it.second }
+        store(list)
+        for ((from, to) in moved) store(moveVertices(items, from, to))
+        store(followSupports(items))
+    }
+
+    private fun store(changed: List<Item>) {
+        if (changed.isEmpty()) return
         db.beginTransaction()
         try {
             changed.forEach { write(it, pending = true) }
@@ -85,8 +96,8 @@ object Store {
 
     private fun deletePhotos(it: Item) = it.photos.forEach { p -> File(photos, p).delete() }
 
-    /** Aplica lo que vino del Google Sheet. Gana siempre la versión más nueva. */
-    fun receive(changes: List<Remote>, cursor: Long) {
+    /** Aplica lo que vino del Google Sheet. Gana siempre la versión más nueva. [last]: no faltan más páginas por llegar. */
+    fun receive(changes: List<Remote>, cursor: Long, last: Boolean) {
         var applied = false
         db.beginTransaction()
         try {
@@ -111,6 +122,8 @@ object Store {
             db.setTransactionSuccessful()
         } finally { db.endTransaction() }
         this.cursor = cursor
+        // Con la carpeta a medias la línea se acortaría: se espera a tener todos los postes.
+        if (applied && last) store(followSupports(items))
         if (applied) onRemote()
     }
 
@@ -163,6 +176,12 @@ object Store {
     var hidden: Set<String>
         get() = prefs.getStringSet("ocultas", null)?.toSet() ?: emptySet()
         set(v) = prefs.edit().putStringSet("ocultas", v).apply()
+
+    /** Carpetas en las que ya se dijo que no a la línea completa. */
+    var noLine: Set<String>
+        get() = prefs.getStringSet("sin_linea", null)?.toSet() ?: emptySet()
+        set(v) = prefs.edit().putStringSet("sin_linea", v).apply()
+    var lastLineColor by Pref("ultimo_color_linea", hex(COLORS[4]))
 
     fun isHidden(folder: String) = hidden.let { h -> h.isNotEmpty() && ancestors(folder).any { it in h } }
 

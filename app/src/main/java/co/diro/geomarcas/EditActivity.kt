@@ -78,14 +78,18 @@ class EditActivity : Activity() {
             radius = input("Metros", "%.2f".format(Locale.US, item.radius), InputType.TYPE_CLASS_NUMBER or InputType.TYPE_NUMBER_FLAG_DECIMAL)
             form.addView(labeled("Radio en metros", radius!!))
         }
-        // Los campos propios son de los puntos; a una línea o un área solo se le muestran si ya los trae.
-        val defined = if (item.type == Type.POINT) Store.fields else emptyList()
+        val defined = when {
+            item.type == Type.POINT -> Store.fields.filter { it.groups != listOf(LINES) }
+            item.type == Type.LINE && !item.isRoute -> Store.fields.filter { LINES in it.groups }
+            else -> emptyList()
+        }
         for (f in defined + item.fields.keys.filter { k -> defined.none { it.name == k } }.map { Field(it, FieldType.TEXT) }) {
             fields[f.name] = fieldInput(f, item.fields[f.name].orEmpty())
             fieldRows[f] = labeled(f.name, fields[f.name]!!)
         }
         val fieldBox = column(*fieldRows.values.toTypedArray())
-        if (item.type != Type.POINT) form.addView(fieldBox)
+        if (item.type != Type.POINT) form.addView(fieldBox, 1)
+        if (item.isFullLine) form.addView(text("Une todos los postes de su carpeta en el orden en que se tomaron, y crece sola con cada poste nuevo.", 14f, R.color.muted).apply { setPadding(0, dp(8), 0, 0) }, 0)
         form.addView(labeled("Color", HorizontalScrollView(this).apply { addView(colorRow) }))
         if (item.type == Type.POINT) form.addView(labeled("Icono", column(HorizontalScrollView(this).apply { addView(groupRow); isHorizontalScrollBarEnabled = false }, HorizontalScrollView(this).apply { addView(iconRow) },
             button("Buscar entre ${Icons.all.size} iconos", R.drawable.ic_buscar) { pickIcon { group = Icons.groupOf(it) ?: group; pickedIcon(it) } }.apply { layoutParams = lp(MATCH, WRAP, t = 6) })))
@@ -118,10 +122,23 @@ class EditActivity : Activity() {
             else -> text or InputType.TYPE_TEXT_FLAG_CAP_SENTENCES
         })
         fun picker(open: () -> Unit) { e.hint = "Toca para elegir"; e.isFocusable = false; e.setOnClickListener { open() } }
-        fun options(list: List<String>) = picker { choose(f.name, list + "Dejar vacío") { e.setText(list.getOrElse(it) { "" }) } }
+        fun options(list: List<String>, about: Map<String, String> = emptyMap(), then: () -> Unit = {}) {
+            choose(f.name, list.map { o -> about[o]?.let { "$o: $it" } ?: o } + "Dejar vacío") {
+                val v = list.getOrElse(it) { "" }
+                if (v == "Otro" || v == "Otra") askOther(f.name) { s -> e.setText(s); then() } else { e.setText(v); then() }
+            }
+        }
         when (f.type) {
-            FieldType.YESNO -> options(listOf("Sí", "No"))
-            FieldType.CHOICE -> options(f.options)
+            FieldType.YESNO -> picker { options(listOf("Sí", "No")) }
+            FieldType.CHOICE -> picker {
+                val material = fields[MATERIAL]?.text?.toString().orEmpty()
+                when (f.name) {
+                    // Cada material viene en sus propios calibres: al cambiarlo, el calibre anterior ya no vale.
+                    MATERIAL -> options(f.options, CONDUCTORS) { fields[CALIBER]?.let { c -> if (c.text.toString() !in CALIBERS[e.text.toString()].orEmpty()) c.setText("") } }
+                    CALIBER -> if (material.isEmpty()) toast("Primero elige el material") else options((CALIBERS[material] ?: CALIBERS.getValue("ACSR")) + "Otro")
+                    else -> options(f.options)
+                }
+            }
             FieldType.MULTI -> picker {
                 val now = splitOptions(e.text.toString())
                 val all = (f.options + now).distinct()
@@ -149,6 +166,12 @@ class EditActivity : Activity() {
         super.onSaveInstanceState(out)
         Draft.write(this, current())
         out.putString("foto", cameraFile)
+    }
+
+    private fun askOther(title: String, onOk: (String) -> Unit) {
+        val value = input("Escribe cuál")
+        AlertDialog.Builder(this).setTitle(title).setView(column(value).apply { setPadding(dp(20), dp(12), dp(20), 0) })
+            .setPositiveButton("Listo") { _, _ -> onOk(value.text.toString().trim()) }.setNegativeButton("Cancelar", null).show()
     }
 
     /** Al marcar Transformador en un poste, el icono pasa a ser el de poste con transformador, y al quitarlo vuelve. */
@@ -261,7 +284,8 @@ class EditActivity : Activity() {
         if (c.type == Type.CIRCLE && c.radius <= 0) return toast("El radio debe ser mayor que cero")
         val done = c.copy(updated = System.currentTimeMillis())
         Store.save(listOf(done))
-        Store.lastFolder = done.folder; Store.lastColor = hex(done.color)
+        Store.lastFolder = done.folder
+        if (done.type == Type.LINE) Store.lastLineColor = hex(done.color) else Store.lastColor = hex(done.color)
         // El transformador no se hereda: el siguiente poste saldría marcado con uno que no tiene.
         if (done.type == Type.POINT) Store.lastIcon = if (done.icon == "poste-transformador") poleIcon else done.icon
         (original?.photos.orEmpty() - done.photos).forEach { File(photosDir(this), it).delete() }

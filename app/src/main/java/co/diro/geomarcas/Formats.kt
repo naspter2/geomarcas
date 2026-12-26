@@ -163,12 +163,16 @@ fun toKml(items: List<Item>, kmz: Boolean = false): String = buildString {
 }
 
 private fun StringBuilder.placemark(it: Item, kmz: Boolean) {
-    append("<Placemark><name>").append(xml(it.name)).append("</name><description>").append(xml(balloon(it, kmz))).append("</description>")
+    val powerLine = it.type == Type.LINE && !it.isRoute
+    append("<Placemark><name>").append(xml(it.name + if (powerLine) " · " + formatLength(it.length) else "")).append("</name><description>").append(xml(balloon(it, kmz))).append("</description>")
     append("<Style><IconStyle>")
     // El pin propio ya viene pintado; el de Google es blanco y toma el color.
-    if (kmz) append("<scale>1.3</scale><Icon><href>").append(xml(pinFile(it))).append("</href></Icon>")
+    // Google Earth no escribe el nombre de una línea: se le pone un punto invisible en la mitad para que se lea.
+    if (powerLine) append("<scale>0</scale>")
+    else if (kmz) append("<scale>1.3</scale><Icon><href>").append(xml(pinFile(it))).append("</href></Icon>")
     else append("<color>").append(kmlColor(it.color)).append("</color><Icon><href>").append(PADDLE).append("</href></Icon>")
-    append("<hotSpot x=\"0.5\" y=\"0\" xunits=\"fraction\" yunits=\"fraction\"/></IconStyle>")
+    if (!powerLine) append("<hotSpot x=\"0.5\" y=\"0\" xunits=\"fraction\" yunits=\"fraction\"/>")
+    append("</IconStyle>")
     append("<LineStyle><color>").append(kmlColor(it.color)).append("</color><width>3</width></LineStyle>")
     append("<PolyStyle><color>").append(kmlColor(it.color, 70)).append("</color></PolyStyle></Style><ExtendedData>")
     // Con estos datos la app reconstruye el punto completo al importarlo.
@@ -181,7 +185,7 @@ private fun StringBuilder.placemark(it: Item, kmz: Boolean) {
     fun ring(p: List<LatLng>) = "<Polygon><outerBoundaryIs><LinearRing><coordinates>${coords(p + p[0])}</coordinates></LinearRing></outerBoundaryIs></Polygon>"
     append(when (it.type) {
         Type.POINT -> "<Point><coordinates>${coords(it.pts)}</coordinates></Point>"
-        Type.LINE -> "<LineString><tessellate>1</tessellate><coordinates>${coords(it.pts)}</coordinates></LineString>"
+        Type.LINE -> (if (powerLine) "<MultiGeometry><Point><coordinates>${coords(listOf(middle(it.pts)))}</coordinates></Point>" else "") + "<LineString><tessellate>1</tessellate><coordinates>${coords(it.pts)}</coordinates></LineString>" + if (powerLine) "</MultiGeometry>" else ""
         Type.POLYGON -> ring(it.pts)
         Type.CIRCLE -> ring(circlePoints(it.pts[0], it.radius))
     })
@@ -243,6 +247,7 @@ fun fromKml(bytes: ByteArray): Imported {
 
         val found = ArrayList<Item?>()
         for ((tag, type) in listOf("Point" to Type.POINT, "LineString" to Type.LINE, "Polygon" to Type.POLYGON)) for (g in pm.elements(tag)) {
+            if (type == Type.POINT && data["tipo"] == Type.LINE.key) continue // el punto invisible que lleva el nombre
             val pts = g.elements("coordinates").firstOrNull()?.textContent.orEmpty().trim().split(Regex("\\s+")).mapNotNull { t ->
                 val n = t.split(',').mapNotNull { it.toDoubleOrNull() }
                 if (n.size >= 2) validLatLng(n[1], n[0]) else null

@@ -128,7 +128,7 @@ class SettingsActivity : Activity() {
         try {
             val j = JSONObject(String(Base64.decode(code, Base64.DEFAULT)))
             require(Sync.isScriptUrl(j.getString("url")))
-            val f = decodeFields(j.getString("campos"))
+            val f = withLineFields(decodeFields(j.getString("campos")))
             url.setText(j.getString("url")); key.setText(j.getString("clave")); team.isChecked = j.getBoolean("equipo"); Store.fields = f
         } catch (e: Exception) { return toast("El mensaje está incompleto. Cópialo otra vez") }
         store(); drawFields(); showStatus()

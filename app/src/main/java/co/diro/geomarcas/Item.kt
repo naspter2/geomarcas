@@ -41,17 +41,27 @@ data class Item(
 
     val name get() = title.ifBlank { type.label + " sin nombre" }
 
-    val length get() = when (type) {
+    // Se calculan una vez: el mapa los escribe en cada cuadro.
+    val length by lazy { when (type) {
         Type.POINT -> 0.0
         Type.LINE -> pathLength(pts)
         Type.POLYGON -> pathLength(pts, closed = true)
         Type.CIRCLE -> 2 * PI * radius
-    }
-    val area get() = when (type) {
+    } }
+    val area by lazy { when (type) {
         Type.POLYGON -> polygonArea(pts)
         Type.CIRCLE -> PI * radius * radius
         else -> 0.0
-    }
+    } }
+
+    /** Una ruta grabada caminando o en carro, no una línea eléctrica. */
+    val isRoute get() = type == Type.LINE && "Duración" in fields
+    /** Línea completa: va por todos los postes de su carpeta y crece sola. Se marca en el id para que lo conserve en la hoja y en los archivos. */
+    val isFullLine get() = type == Type.LINE && id.startsWith(FULL_LINE)
+    /** Puntos por los que pasa la línea; una retenida o un medidor no lo son. */
+    val isSupport get() = type == Type.POINT && icon in SUPPORTS
+    /** "3 fases · ACSR 1/0 AWG" */
+    val conductor get() = listOf(fields[PHASES], listOfNotNull(fields[MATERIAL], fields[CALIBER]).joinToString(" ")).filter { !it.isNullOrBlank() }.joinToString(" · ")
 
     fun matches(q: String) = title.contains(q, true) || desc.contains(q, true) || folder.contains(q, true) ||
         fields.values.any { it.contains(q, true) }
@@ -95,6 +105,9 @@ private const val DATE = "yyyy-MM-dd HH:mm:ss"
 fun formatDate(t: Long): String = SimpleDateFormat(DATE, Locale.US).format(Date(t))
 fun parseDate(s: String): Long? = try { SimpleDateFormat(DATE, Locale.US).parse(s)?.time } catch (e: java.text.ParseException) { null }
 
+/** Siete decimales, 1 cm: igual que en la base, la hoja y los archivos, para que un vértice siga siendo idéntico a su poste. */
+fun LatLng.rounded() = LatLng(lat.to(7), lng.to(7))
+
 private fun Double.to(decimals: Int) = 10.0.pow(decimals).let { round(this * it) / it }
 
 /** Columnas de un elemento. Son las mismas en el CSV y en el Google Sheet, así el Sheet descargado como CSV se puede volver a importar. */
@@ -132,10 +145,71 @@ enum class FieldType(val label: String) {
 /** [groups]: grupos de iconos en los que sale el campo; vacío, en todos. */
 data class Field(val name: String, val type: FieldType, val options: List<String> = emptyList(), val groups: List<String> = emptyList())
 
+// ---------- Líneas ----------
+
+const val FULL_LINE = "completa-"
+private val SUPPORTS = setOf("poste-concreto", "poste-transformador", "poste-madera", "poste-metalico", "estructura-h", "transmission-tower", "camara-subterranea",
+    "transformador", "transformador-monofasico", "transformador-trifasico", "banco-transformadores", "transformador-pedestal", "subestacion")
+
+/** Los postes de una carpeta en el orden en que se tomaron. Se compara por segundos porque así viaja la fecha en la hoja. */
+fun supports(items: List<Item>, folder: String) =
+    items.filter { it.isSupport && it.isIn(folder) }.sortedWith(compareBy({ it.created / 1000 }, { it.id }))
+
+/** Líneas completas que ya no coinciden con sus postes, corregidas. */
+fun followSupports(items: List<Item>): List<Item> = items.filter { it.isFullLine }.mapNotNull { line ->
+    val pts = supports(items, line.folder).map { it.pts[0] }
+    if (pts.size < 2 || pts == line.pts) null else line.copy(pts = pts, updated = System.currentTimeMillis())
+}
+
+/** Al corregir un poste, los tramos que llegaban a él se mueven con él. */
+fun moveVertices(items: List<Item>, from: LatLng, to: LatLng): List<Item> =
+    items.filter { (it.type == Type.LINE || it.type == Type.POLYGON) && !it.isFullLine && !it.isRoute && from in it.pts }
+        .map { it.copy(pts = it.pts.map { p -> if (p == from) to else p }, updated = System.currentTimeMillis()) }
+
+fun nextSpanName(items: List<Item>, folder: String): String =
+    "Tramo " + ((items.filter { it.type == Type.LINE && it.folder == folder }.mapNotNull { Regex("Tramo (\\d{1,6})").matchEntire(it.title)?.groupValues?.get(1)?.toInt() }.maxOrNull() ?: 0) + 1)
+
+const val LINES = "Líneas"
+const val PHASES = "Fases de la línea"
+const val MATERIAL = "Material del conductor"
+const val CALIBER = "Calibre del conductor"
+
+/** Lo que lee el inspector al elegir el material. */
+val CONDUCTORS = linkedMapOf(
+    "ACSR" to "Aluminio con alma de acero. El más fuerte: vanos largos y zona rural",
+    "AAAC" to "Aleación de aluminio en todos los hilos, sin acero. Aguanta mejor la corrosión: zona costera",
+    "AAC" to "Aluminio puro, sin refuerzo. Vanos cortos y zona urbana",
+    "ACAR" to "Aluminio con alma de aleación de aluminio. Más fuerte que el AAC y sin acero",
+    "CU" to "Cobre. Rojizo cuando es nuevo, café o verdoso cuando envejece",
+    "Sin verificar" to "No se alcanza a distinguir desde el piso"
+)
+private val AWG = listOf("4 AWG", "2 AWG", "1/0 AWG", "2/0 AWG", "3/0 AWG", "4/0 AWG")
+private val KCMIL = listOf("266.8 kcmil", "336.4 kcmil", "397.5 kcmil", "477 kcmil")
+/** Calibres usuales en media tensión. El AAAC se vende por kcmil; entre paréntesis va su equivalente en ACSR. */
+val CALIBERS = mapOf(
+    "ACSR" to AWG + KCMIL,
+    "AAAC" to listOf("48.69 kcmil (eq. 4 AWG)", "77.47 kcmil (eq. 2 AWG)", "123.3 kcmil (eq. 1/0)", "155.4 kcmil (eq. 2/0)", "195.7 kcmil (eq. 3/0)",
+        "246.9 kcmil (eq. 4/0)", "312.8 kcmil (eq. 266.8)", "394.5 kcmil (eq. 336.4)", "465.4 kcmil (eq. 397.5)", "559.5 kcmil (eq. 477)"),
+    "AAC" to AWG + KCMIL,
+    "ACAR" to listOf("1/0 AWG", "2/0 AWG", "4/0 AWG", "266.8 kcmil", "336.4 kcmil", "350 kcmil", "397.5 kcmil", "477 kcmil", "500 kcmil"),
+    "CU" to listOf("6 AWG") + AWG + listOf("250 kcmil", "300 kcmil", "350 kcmil", "500 kcmil"),
+    "Sin verificar" to AWG + KCMIL
+)
+private val LINE_FIELDS = listOf(
+    Field(PHASES, FieldType.CHOICE, listOf("1 fase", "2 fases", "3 fases"), listOf(LINES)),
+    Field(MATERIAL, FieldType.CHOICE, CONDUCTORS.keys.toList(), listOf(LINES)),
+    Field(CALIBER, FieldType.CHOICE, groups = listOf(LINES))
+)
+/** Agrega los campos de línea a una lista guardada antes de que existieran. */
+fun withLineFields(f: List<Field>) =
+    f.map { if (it.name == VOLTAGE && it.groups.isNotEmpty() && LINES !in it.groups) it.copy(groups = it.groups + LINES) else it } + LINE_FIELDS.filter { l -> f.none { it.name == l.name } }
+
 const val POLES = "Postes y estructuras"
 const val TRANSFORMERS = "Transformadores"
 const val EQUIPMENT = "Equipos en el poste"
 const val TRANSFORMER = "Transformador"
+const val TRANSFORMER_MT = "MT del transformador"
+const val VOLTAGE = "Nivel de tensión"
 
 /** Campos con los que arranca la app, para levantamiento de red eléctrica. */
 val ELECTRIC_FIELDS = listOf(
@@ -144,12 +218,12 @@ val ELECTRIC_FIELDS = listOf(
     Field(EQUIPMENT, FieldType.MULTI, listOf(TRANSFORMER, "Cortacircuito", "Pararrayos", "Reconectador", "Seccionador", "Banco de capacitores", "Regulador de tensión",
         "Luminaria", "Retenida", "Puesta a tierra", "Macromedidor", "Caja de medidores", "Redes de telecomunicaciones"), listOf(POLES)),
     Field("Altura del poste", FieldType.CHOICE, listOf("8 m", "10 m", "12 m", "14 m", "16 m", "Otra"), listOf(POLES)),
-    Field("MT del transformador", FieldType.TEXT, groups = listOf(TRANSFORMERS)),
+    Field(TRANSFORMER_MT, FieldType.TEXT, groups = listOf(TRANSFORMERS)),
     Field("Capacidad kVA", FieldType.CHOICE, listOf("5", "10", "15", "25", "30", "37.5", "45", "50", "75", "112.5", "150", "225", "300", "500", "Otra"), listOf(TRANSFORMERS)),
     Field("Fases", FieldType.CHOICE, listOf("Monofásico", "Bifásico", "Trifásico"), listOf(TRANSFORMERS)),
-    Field("Nivel de tensión", FieldType.CHOICE, listOf("Baja tensión", "13.2 kV", "34.5 kV", "Otro"), listOf(POLES, TRANSFORMERS, "Protecciones y maniobra", "Conductores y accesorios")),
+    Field(VOLTAGE, FieldType.CHOICE, listOf("Baja tensión", "13.2 kV", "34.5 kV", "Otro"), listOf(POLES, TRANSFORMERS, "Protecciones y maniobra", "Conductores y accesorios", LINES)),
     Field("Medidor", FieldType.TEXT, groups = listOf("Medición y usuarios")), Field("NIC", FieldType.TEXT, groups = listOf("Medición y usuarios"))
-)
+) + LINE_FIELDS
 
 fun splitOptions(s: String) = s.split(',').map { it.trim() }.filter { it.isNotEmpty() }
 

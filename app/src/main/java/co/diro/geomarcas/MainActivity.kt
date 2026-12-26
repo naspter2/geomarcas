@@ -413,8 +413,38 @@ class MainActivity : Activity(), LocationListener {
     // ---------- Medir ----------
 
     private fun pickMeasure() {
-        val types = listOf(Type.LINE, Type.POLYGON, Type.CIRCLE)
-        choose("¿Qué vas a medir?", listOf("Distancia entre marcadores o puntos", "Área y perímetro", "Radio de un círculo")) { draftType = types[it]; draftPts.clear(); showMeasure() }
+        choose("¿Qué vas a medir?", listOf(
+            "Tramo de línea completo: une todos los postes de la carpeta, en orden",
+            "Tramo de línea parcial: tú tocas los postes que quieres unir", "Área y perímetro", "Radio de un círculo"
+        )) {
+            if (it == 0) return@choose fullLine()
+            draftType = listOf(Type.LINE, Type.POLYGON, Type.CIRCLE)[it - 1]; draftPts.clear(); showMeasure()
+        }
+    }
+
+    private fun fullLine() {
+        val folders = Store.items.filter { it.isSupport }.groupBy { it.folder }.filter { it.value.size > 1 }.toList().sortedByDescending { (_, l) -> l.maxOf { it.created } }
+        when (folders.size) {
+            0 -> toast("Primero guarda dos postes en la misma carpeta")
+            1 -> fullLine(folders[0].first)
+            else -> choose("¿De cuál carpeta?", folders.map { (f, l) -> "${f.ifBlank { "Sin carpeta" }} · ${l.size} postes" }) { fullLine(folders[it].first) }
+        }
+    }
+
+    private fun fullLine(folder: String) {
+        Store.items.firstOrNull { it.isFullLine && it.folder == folder }?.let { focus(it); return toast("Esta carpeta ya tiene su línea completa") }
+        val pts = supports(Store.items, folder).map { it.pts[0] }
+        edit(newItem(Type.LINE, pts).copy(id = FULL_LINE + java.util.UUID.randomUUID(), title = "Línea completa", folder = folder))
+    }
+
+    /** Después de guardar un poste: si la carpeta ya tiene línea dice cuánto va; si no, ofrece crearla una sola vez. */
+    private fun afterSupport(item: Item) {
+        Store.items.firstOrNull { it.isFullLine && item.isIn(it.folder) }?.let { return toast("${it.name}: ${formatLength(it.length)} en ${it.pts.size - 1} tramos") }
+        if (item.folder in Store.noLine || Store.items.count { it.isSupport && it.folder == item.folder } < 2) return
+        AlertDialog.Builder(this).setTitle("¿Unir los postes con una línea?")
+            .setMessage("Une los de «${item.folder.ifBlank { "Sin carpeta" }}» en el orden en que los tomaste, y sigue creciendo sola con cada poste nuevo. Si la red tiene derivaciones, usa mejor Medir > Tramo parcial.")
+            .setPositiveButton("Sí, unirlos") { _, _ -> fullLine(item.folder) }
+            .setNegativeButton("Ahora no") { _, _ -> Store.noLine = Store.noLine + item.folder }.show()
     }
 
     private fun showMeasure() {
@@ -471,8 +501,8 @@ class MainActivity : Activity(), LocationListener {
         if (draftPts.size < needed) return toast("Faltan puntos: mínimo $needed")
         val radius = if (draftType == Type.CIRCLE) distance(draftPts[0], map.center) else 0.0
         if (draftType == Type.CIRCLE && radius < 0.5) return toast("Aleja la mira del centro para definir el radio")
-        val ends = listOf(draftPts.first(), draftPts.last()).mapNotNull(::markerAt).map { it.name }
-        edit(newItem(draftType, draftPts.toList()).copy(radius = radius, title = if (draftType == Type.LINE && ends.size == 2) ends.joinToString(" → ") else ""))
+        val folder = markerAt(draftPts.first())?.folder ?: Store.lastFolder
+        edit(newItem(draftType, draftPts.toList()).copy(radius = radius, folder = folder, title = if (draftType == Type.LINE) nextSpanName(Store.items, folder) else ""))
     }
 
     // ---------- Elemento seleccionado ----------
@@ -488,6 +518,10 @@ class MainActivity : Activity(), LocationListener {
             if (item.err != null) line("Error estimado ${meters(item.err)} · ${item.samples} lecturas" + (item.alt?.let { " · altura %.0f m".format(ES, it) } ?: ""), qualityColor(item.err))
             else line("Puesto a mano en el mapa: sin error medido")
         } else {
+            if (item.type == Type.LINE && !item.isRoute) {
+                val ends = listOf(item.pts.first(), item.pts.last()).map(::markerAt)
+                if (ends.any { it != null }) line("De ${ends[0]?.name ?: "un punto"} a ${ends[1]?.name ?: "un punto"} · ${item.pts.size - 1} tramo${if (item.pts.size > 2) "s" else ""}")
+            }
             line((if (item.type == Type.CIRCLE) "Radio ${formatLength(item.radius)}" else (if (item.type == Type.LINE) "Distancia " else "Perímetro ") + formatLength(item.length)) +
                 (if (item.area > 0) "\nÁrea ${formatArea(item.area)}" else ""), R.color.ink)
         }
@@ -501,7 +535,7 @@ class MainActivity : Activity(), LocationListener {
                 FieldType.LINK -> ({ launch(Intent(Intent.ACTION_VIEW, Uri.parse(if (v.startsWith("http")) v else "https://$v"))) })
                 else -> null
             }
-            if (action == null) line("$k: $v", R.color.ink)
+            if (action == null) line("$k: $v" + (CONDUCTORS[v]?.takeIf { k == MATERIAL }?.let { " (${it.substringBefore('.').lowercase()})" } ?: ""), R.color.ink)
             else info.addView(text("$k: $v", 15f, R.color.accent, bold = true).apply { minHeight = dp(44); gravity = Gravity.CENTER_VERTICAL; setOnClickListener { action() } })
         }
         line(listOf(item.author, formatDate(item.updated)).filter { it.isNotBlank() }.joinToString(" · "))
@@ -672,7 +706,7 @@ class MainActivity : Activity(), LocationListener {
     // ---------- Editar y volver ----------
 
     private fun newItem(type: Type, pts: List<LatLng>) =
-        Item(type = type, pts = pts, folder = Store.lastFolder, icon = Store.lastIcon, color = parseColor(Store.lastColor) ?: COLORS[0], author = Store.user)
+        Item(type = type, pts = pts.map(LatLng::rounded), folder = Store.lastFolder, icon = Store.lastIcon, color = parseColor(if (type == Type.LINE) Store.lastLineColor else Store.lastColor) ?: COLORS[0], author = Store.user)
 
     private fun edit(item: Item) {
         Draft.write(this, item)
@@ -692,7 +726,7 @@ class MainActivity : Activity(), LocationListener {
         refresh(); syncNow()
         val item = data?.getStringExtra("id")?.let { Store[it] }
         when {
-            item != null -> { draftPts.clear(); focus(item) }
+            item != null -> { draftPts.clear(); focus(item); if (req == REQ_EDIT && item.isSupport) afterSupport(item) }
             req != REQ_EDIT -> showIdle()
         }
     }

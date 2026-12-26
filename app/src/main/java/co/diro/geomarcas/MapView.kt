@@ -194,7 +194,7 @@ class MapView(ctx: Context) : View(ctx) {
         if (!clean) drawMe(c)
         drawPoints(c)
         drawTrack(c)
-        items.firstOrNull { it.id == selected }?.let { drawSpans(c, it) }
+        for (it in items) if (it.type == Type.LINE) drawLineTag(c, it) else if (it.id == selected) drawSpans(c, it)
         draft?.let { drawDraft(c, it) }
         if (!clean) drawCrosshair(c)
         drawScale(c)
@@ -255,8 +255,26 @@ class MapView(ctx: Context) : View(ctx) {
         for (i in 0 until if (it.type == Type.POLYGON && n > 2) n else n - 1) {
             val j = (i + 1) % n
             val x1 = sx(it.world[i * 2]); val y1 = sy(it.world[i * 2 + 1]); val x2 = sx(it.world[j * 2]); val y2 = sy(it.world[j * 2 + 1])
-            if (hypot(x2 - x1, y2 - y1) > d(56)) drawLabel(c, formatLength(distance(it.pts[i], it.pts[j])), (x1 + x2) / 2, (y1 + y2) / 2 - d(6))
+            // Debajo de la línea: encima va el nombre.
+            if (hypot(x2 - x1, y2 - y1) > d(56)) drawLabel(c, formatLength(distance(it.pts[i], it.pts[j])), (x1 + x2) / 2, (y1 + y2) / 2 + d(17))
         }
+    }
+
+    /** Nombre, largo total y conductor sobre el tramo más largo que se vea, y el largo de cada tramo debajo. */
+    private fun drawLineTag(c: Canvas, it: Item) {
+        var best = 0f; var x = 0f; var y = 0f
+        val step = max(1, it.pts.size / 200) // en una ruta de miles de puntos basta con mirar algunos
+        for (i in 0 until it.pts.size - step step step) {
+            val x1 = sx(it.world[i * 2]); val y1 = sy(it.world[i * 2 + 1]); val x2 = sx(it.world[(i + step) * 2]); val y2 = sy(it.world[(i + step) * 2 + 1])
+            val mx = (x1 + x2) / 2; val my = (y1 + y2) / 2
+            val len = hypot(x2 - x1, y2 - y1)
+            if (len > best && mx in 0f..width.toFloat() && my in 0f..height.toFloat()) { best = len; x = mx; y = my }
+        }
+        if (best == 0f || best < d(40) && it.id != selected && !it.isRoute) return
+        if (it.pts.size > 2) drawSpans(c, it)
+        val conductor = it.conductor
+        drawLabel(c, "${it.name} · ${formatLength(it.length)}", x, y - d(if (conductor.isEmpty()) 9 else 25), 44)
+        if (conductor.isNotEmpty()) drawLabel(c, conductor, x, y - d(9), 44)
     }
 
     private fun drawPoints(c: Canvas) {
@@ -272,12 +290,15 @@ class MapView(ctx: Context) : View(ctx) {
             val big = it.id == selected
             val b = pin(it.color, it.icon, big)
             c.drawBitmap(b, x - b.width / 2f, y - b.height, null)
-            if (it.title.isNotBlank() && (big || visible.size <= 40)) drawLabel(c, it.title, x, y + d(20))
+            if (big || visible.size <= 60) {
+                if (it.title.isNotBlank()) drawLabel(c, it.title, x, y + d(20))
+                it.fields[TRANSFORMER_MT]?.let { mt -> drawLabel(c, "MT $mt", x, y + d(if (it.title.isBlank()) 20 else 36)) }
+            }
         }
     }
 
-    private fun drawLabel(c: Canvas, s: String, x: Float, y: Float) {
-        val t = if (s.length > 24) s.take(23) + "…" else s
+    private fun drawLabel(c: Canvas, s: String, x: Float, y: Float, max: Int = 24) {
+        val t = if (s.length > max) s.take(max - 1) + "…" else s
         label.style = Paint.Style.STROKE; label.strokeWidth = d(3); label.color = 0xF2FFFFFF.toInt(); c.drawText(t, x, y, label)
         label.style = Paint.Style.FILL; label.color = 0xFF16202B.toInt(); c.drawText(t, x, y, label)
     }

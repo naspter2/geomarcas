@@ -50,8 +50,12 @@ En **Equipos en el poste** se marcan todos los que tenga. Al marcar Transformado
 
 Los campos se cambian, quitan o agregan en Ajustes.
 
-## Medir entre marcadores
-Toca un marcador y **Medir desde aquí**, o **Medir > Distancia**, y ve tocando los siguientes. Muestra cada tramo, el total y el error.
+## Medir la línea
+- **Tramo completo:** une todos los postes de la carpeta en el orden en que se tomaron. Crece sola con cada poste nuevo y se corrige si mueves o borras uno. Al guardar el segundo poste, la app ofrece crearla.
+- **Tramo parcial:** tú tocas los postes que quieres unir. Úsalo cuando la red tenga derivaciones: el orden de toma no sirve si hay ramales. Se nombran solos: Tramo 1, Tramo 2…
+
+En la línea se anotan fases (1, 2 o 3), material (ACSR, AAAC, AAC, ACAR, CU) y calibre; la lista de calibres cambia según el material. En el mapa se ven el nombre, el largo de cada tramo, el total y el conductor.
+Si no se distingue el material desde el piso, elige **Sin verificar**: es mejor que un dato inventado.
 
 Dos postes con ±4 m cada uno dan una distancia con ±5,7 m. Sirve para estimar un vano, no para reemplazar el decámetro o el medidor láser.
 

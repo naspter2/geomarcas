@@ -109,6 +109,12 @@ def inspector(**punto):
 
 server = subprocess.Popen(['node', os.path.join(os.path.dirname(os.path.abspath(__file__)), 'servidor.js')])
 atexit.register(server.kill)  # si queda abierto, GitHub espera hasta el límite de tiempo
+def pick(field, option, name=None):
+    x, y = center(scroll(field, exact=True)); sh(f'input tap {x} {y + 110}'); time.sleep(1)
+    if name: shot(name)
+    tap(option)
+
+
 adb('wait-for-device')
 sh('settings put system screen_off_timeout 1800000')
 adb('install', '-r', '-g', sys.argv[1], check=True)
@@ -135,7 +141,7 @@ tap('Cerrar', exact=True)
 # Segundo poste a 44 m, y medida de marcador a marcador
 pos[0] += 4e-4; time.sleep(5)
 tap('Tomar punto GPS preciso'); need('Listo. Ya puedes', wait=90); tap('Usar este punto')
-write('Ej.: Poste 14', 'Poste 15'); tap('Guardar', exact=True); need('Medir desde aquí'); time.sleep(2); shot('07b-segundo')
+write('Ej.: Poste 14', 'Poste 15'); tap('Guardar', exact=True); need('¿Unir los postes'); shot('07a-ofrece-linea'); tap('Ahora no'); need('Medir desde aquí'); time.sleep(2); shot('07b-segundo')
 if find('Equipos en el poste', wait=0): raise SystemExit('El segundo poste heredó el transformador del primero')
 tap('Medir desde aquí'); need('Desde Poste 15')
 x, y = center(need('Mapa', exact=True)); d = 2.625
@@ -143,7 +149,15 @@ px = 44.24 / (40075016.686 * 0.98337 / (256 * d * 0.6 * 2 ** 18))
 sh(f'input tap {x} {int(y + px - 20 * d)}'); n = need('Poste 15 → Poste 14'); print('Medida:', n.get('text')); shot('07c-entre-postes')
 m = float(re.search(r': ([\d,]+) m ±', n.get('text')).group(1).replace(',', '.'))
 if abs(m - 44.2) > 2: raise SystemExit(f'La distancia entre postes salió {m}, se esperaba 44,2')
-tap('Guardar', exact=True); need('Guardar línea'); tap('Guardar', exact=True); need('Distancia 4'); shot('07d-tramo'); tap('Cerrar', exact=True)
+tap('Guardar', exact=True); need('Guardar línea'); need('Tramo 1')
+pick('Fases de la línea', '3 fases'); pick('Material del conductor', 'ACSR: Aluminio con alma de acero', '07d-materiales'); pick('Calibre del conductor', '1/0 AWG', '07e-calibres'); shot('07f-formulario-linea')
+tap('Guardar', exact=True); need('De Poste 15 a Poste 14'); need('aluminio con alma de acero'); time.sleep(2); shot('07g-tramo-1'); tap('Cerrar', exact=True)
+
+# Línea completa: une los dos postes y crece sola con el tercero
+tap('Medir', exact=True); shot('07h-medir'); tap('Tramo de línea completo'); need('Línea completa')
+pick('Fases de la línea', '1 fase'); pick('Material del conductor', 'AAAC'); pick('Calibre del conductor', '123.3 kcmil'); tap('Guardar', exact=True); need('1 tramo'); tap('Cerrar', exact=True)
+swipe(400, 900, 700, 750); tap('Marcar en la mira'); write('Ej.: Poste 14', 'Poste 16'); tap('Guardar', exact=True); need('Medir desde aquí'); tap('Cerrar', exact=True)
+tap('Lista de puntos'); tap('Línea completa'); need('De Poste 14 a Poste 16 · 2 tramos'); time.sleep(3); shot('07i-linea-completa'); tap('Cerrar', exact=True)
 
 # Satélite
 tap('Cambiar mapa'); shot('08-mapas'); tap('Satélite con nombres'); time.sleep(12); shot('09-satelite')
@@ -210,7 +224,7 @@ def detail(name):
 
 
 def goto(coords):
-    tap('43.7384,7.4246') if find('43.7384,7.4246', wait=1) else tap('Lugar, punto o coord'); sh('input keyevent 123'); [sh('input keyevent 67') for _ in range(24)]; sh(f"input text '{coords}'"); sh('input keyevent 66'); time.sleep(5)
+    tap('43.7384,7.4246') if find('43.7384,7.4246', wait=8) else tap('Lugar, punto o coord'); sh('input keyevent 123'); [sh('input keyevent 67') for _ in range(24)]; sh(f"input text '{coords}'"); sh('input keyevent 66'); time.sleep(5)
 
 
 print('Satélite con señal:', detail('26-satelite-con-senal'))
