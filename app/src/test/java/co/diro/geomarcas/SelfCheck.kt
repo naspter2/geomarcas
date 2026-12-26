@@ -152,6 +152,10 @@ fun main() {
     val room = Room().apply { add(50f, -12f, 40f, 16f) }
     val spots = besideLine(0f, 0f, 100f, 0f, 40f, 16f, 4f)
     check(room.place(spots, 40f, 16f) == 50f to 12f && room.place(spots, 40f, 16f) == null) { "dos letreros montados" }
+    room.clear(); room.lines += floatArrayOf(0f, -12f, 100f, -12f)
+    check(room.place(spots.take(1), 40f, 16f) == null && room.place(spots, 40f, 16f) == 50f to 12f && room.place(spots.take(1), 40f, 16f, overLines = true) == 50f to -12f) { "letrero sobre una línea" }
+    check(distanceTo(floatArrayOf(0f, 0f, 10f, 0f), 13f, 4f) == 5f && distanceTo(floatArrayOf(0f, 0f, 10f, 0f), 5f, 4f) == 4f && distanceTo(floatArrayOf(1f, 1f, 1f, 1f), 1f, 3f) == 2f)
+    check(crosses(floatArrayOf(0f, 0f, 10f, 10f), 4f, 4f, 6f, 6f) && !crosses(floatArrayOf(0f, 0f, 10f, 10f), 6f, 0f, 9f, 3f) && !crosses(floatArrayOf(0f, 0f, 3f, 3f), 4f, 4f, 6f, 6f))
     java.io.File("/tmp/linea.kml").takeIf { System.getenv("GUARDAR_KML") != null }?.writeText(toKml(listOf(grown), kmz = true))
     check(CONDUCTORS.keys == CALIBERS.keys && CALIBERS.values.flatten().none { ',' in it })
     val old = listOf(Field("NIC", FieldType.TEXT), Field(VOLTAGE, FieldType.CHOICE, listOf("13.2 kV"), listOf(POLES)))

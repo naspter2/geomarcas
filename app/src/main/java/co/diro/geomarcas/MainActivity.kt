@@ -552,7 +552,8 @@ class MainActivity : Activity(), LocationListener {
 
     private fun addVertex(p: LatLng) {
         if (draftType == Type.CIRCLE) draftPts.clear()
-        if (draftPts.lastOrNull() != p) draftPts += p
+        // Dos toques sobre el mismo poste no son un tramo.
+        if (draftPts.lastOrNull().let { it == null || distance(it, p) > 0.5 }) draftPts += p
         updateMeasure()
     }
 

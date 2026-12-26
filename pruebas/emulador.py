@@ -213,7 +213,7 @@ scroll('Quitar campo NIC'); tap('Quitar campo NIC'); tap('Quitar', exact=True); 
 scroll('Probar y subir ahora'); shot('22-ajustes-hoja'); tap('Probar y subir ahora'); need('Falta la dirección')
 
 # En vivo: se conecta a la hoja, y ve lo que guarda otro inspector sin tocar nada
-write('https://script.google', 'http://10.0.2.2:8080/exec'); write('La misma CLAVE', 's3'); tap('Ver los puntos de todo el equipo')
+write('https://script.google', 'http://10.0.2.2:8080/exec'); write('La misma CLAVE', 's3'); scroll('Ver los puntos de todo el equipo'); tap('Ver los puntos de todo el equipo')
 scroll('Ej.: Juan Poveda', up=True); write('Ej.: Juan Poveda', 'Juan'); scroll('Probar y subir ahora'); tap('Probar y subir ahora'); need('Se subieron'); shot('22b-conectado')
 print('En la hoja:', sorted(f['titulo'] for f in sheet().values()))
 sh('input keyevent 4'); need('En vivo'); time.sleep(4)
