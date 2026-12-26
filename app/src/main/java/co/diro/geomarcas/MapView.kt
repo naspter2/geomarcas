@@ -256,7 +256,7 @@ class MapView(ctx: Context) : View(ctx) {
         draft?.let(::spanLabels)
         if (pinned.size <= 150) pinned.forEach { if (it !== chosen) pointLabel(it) }
         lines.forEach(::lineLabel)
-        lines.forEach { if (it.pts.size > 2) spanLabels(it) }
+        lines.forEach { if (it.pts.size > 2 && !it.isRoute) spanLabels(it) } // en una ruta grabada, los tramos son solo lecturas del GPS
         if (chosen?.type == Type.POLYGON) spanLabels(chosen)
         texts.forEach { (t, x, y) -> drawLabel(c, t, x, y) }
         texts.clear(); room.clear(); pinned.clear()

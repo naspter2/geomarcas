@@ -261,7 +261,7 @@ tap('Cambiar mapa'); tap('Satélite con nombres'); tap('Cambiar mapa'); tap('Ver
 goto('10.4631,-73.2532')
 sh('cmd uimode night yes'); time.sleep(4); shot('23-oscuro')
 sh(f'am force-stop {PKG}'); sh(f'am start -W -n {PKG}/.MainActivity'); need('Tomar punto GPS preciso', wait=30)
-tap('Lista de puntos'); need('Lote'); need('Ruta 20'); shot('24-lista-oscuro')
+tap('Lista de puntos'); scroll('Lote'); scroll('Ruta 20'); shot('24-lista-oscuro'); scroll('Poste 14', up=True, exact=True)
 tap('Poste 14', exact=True); tap('Editar', exact=True); scroll('Transformador, Pararrayos'); shot('25-campos')
 
 # Foto con la cámara del emulador: el MT y el punto quedan escritos en ella
