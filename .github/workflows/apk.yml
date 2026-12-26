@@ -6,6 +6,7 @@ on:
 jobs:
   compilar:
     runs-on: ubuntu-latest
+    permissions: { contents: write }
     steps:
       - uses: actions/checkout@v4
         with: { submodules: true }
@@ -17,6 +18,12 @@ jobs:
       - run: gradle testDebugUnitTest assembleDebug assembleRelease --stacktrace
       - uses: actions/upload-artifact@v4
         with: { name: apk, path: app/build/outputs/apk/**/*.apk }
+      # El APK recién compilado, en la rama «apk», sin esperar la prueba del emulador
+      - run: |
+          mkdir -p /tmp/a && cp app/build/outputs/apk/release/*.apk /tmp/a/ && cd /tmp/a
+          git init -qb apk && git add -A
+          git -c user.name=pruebas -c user.email=pruebas@users.noreply.github.com commit -qm "APK de ${GITHUB_SHA::7}"
+          git push -qf "https://x-access-token:${{ github.token }}@github.com/${{ github.repository }}" apk
 
   probar:
     needs: compilar

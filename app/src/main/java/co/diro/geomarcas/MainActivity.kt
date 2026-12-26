@@ -26,6 +26,8 @@ import android.view.Gravity
 import android.view.View
 import android.view.WindowManager
 import android.view.inputmethod.EditorInfo
+import android.widget.ArrayAdapter
+import android.widget.AutoCompleteTextView
 import android.widget.EditText
 import android.widget.FrameLayout
 import android.widget.HorizontalScrollView
@@ -45,7 +47,7 @@ private const val REQ_SETTINGS = 3
 private const val REQ_MAP_FILE = 4
 
 class MainActivity : Activity(), LocationListener {
-    private enum class Mode { IDLE, ITEM, MEASURE, CAPTURE }
+    private enum class Mode { IDLE, ITEM, MEASURE, CAPTURE, FOLDER }
 
     private lateinit var map: MapView
     private lateinit var panel: LinearLayout
@@ -87,7 +89,7 @@ class MainActivity : Activity(), LocationListener {
                 mode == Mode.MEASURE -> if (tapped?.type == Type.POINT) addVertex(tapped.pts[0])
                 mode == Mode.CAPTURE -> Unit
                 tapped != null -> showItem(tapped)
-                mode == Mode.ITEM -> showIdle()
+                mode == Mode.ITEM || mode == Mode.FOLDER -> showIdle()
             } }
             onHold = { if (mode == Mode.IDLE || mode == Mode.ITEM) edit(newItem(Type.POINT, listOf(it))) }
         }
@@ -151,7 +153,7 @@ class MainActivity : Activity(), LocationListener {
         Store.onRemote = {
             refresh(); updateLive()
             // Si cambió el punto que está abierto, se muestra la versión nueva: editar la vieja borraría la corrección.
-            if (mode == Mode.IDLE) showIdle() else if (mode == Mode.ITEM) map.selected?.let { Store[it] }.let { if (it == null) showIdle() else if (it != shown) showItem(it) }
+            if (mode == Mode.IDLE) showIdle() else if (mode == Mode.FOLDER) showFolder() else if (mode == Mode.ITEM) map.selected?.let { Store[it] }.let { if (it == null) showIdle() else if (it != shown) showItem(it) }
         }
         updateLive()
         Recorder.onUpdate = { map.invalidate() }
@@ -171,7 +173,7 @@ class MainActivity : Activity(), LocationListener {
             Mode.IDLE -> super.onBackPressed()
             Mode.MEASURE -> if (draftPts.size > 1) confirm("¿Descartar la medida?", "Se pierden los ${draftPts.size} puntos marcados.", "Descartar", ::showIdle) else showIdle()
             Mode.CAPTURE -> onCaptureCancelled()
-            Mode.ITEM -> showIdle()
+            Mode.ITEM, Mode.FOLDER -> showIdle()
         }
     }
 
@@ -203,8 +205,8 @@ class MainActivity : Activity(), LocationListener {
     }
 
     private fun refresh() {
-        val hidden = Store.items.map { it.folder }.distinct().filter(Store::isHidden).toSet()
-        map.items = Store.items.filter { it.folder !in hidden }
+        val shown = Store.items.groupBy { it.folder }.values.filter { Store.isShown(it[0]) }
+        map.items = shown.flatten()
     }
 
     // ---------- GPS ----------
@@ -296,7 +298,7 @@ class MainActivity : Activity(), LocationListener {
         mode = m
         gpsLine = null; centerLine = null; measureLine = null; captureView = null; routeLine = null
         // Midiendo o capturando no se puede salir a la lista: se perdería lo que va.
-        searchBar.visibility = if (m == Mode.IDLE || m == Mode.ITEM) View.VISIBLE else View.GONE
+        searchBar.visibility = if (m == Mode.IDLE || m == Mode.ITEM || m == Mode.FOLDER) View.VISIBLE else View.GONE
         updateLive()
         if (m != Mode.ITEM) map.selected = null
         if (m != Mode.MEASURE) map.draft = null
@@ -312,11 +314,91 @@ class MainActivity : Activity(), LocationListener {
 
     private fun centerText() = "Mira: " + formatCoords(map.center, Store.format)
 
+    // ---------- Carpetas ----------
+
+    private fun folderName(f: String) = when (f) { Store.ALL -> "Todas las carpetas"; "" -> "Recorrido sin guardar"; else -> f.replace("/", " / ") }
+
+    /** Siempre visible: dice en qué recorrido se está trabajando. */
+    private fun folderBar() = row(
+        ImageView(this).apply { setImageDrawable(icon(R.drawable.ic_carpeta, R.color.accent, 22)); layoutParams = lp(22, 22, r = 10) },
+        text("${folderName(Store.openFolder)} · ${map.items.size}", 15f, bold = true).apply { maxLines = 1; ellipsize = android.text.TextUtils.TruncateAt.MIDDLE; layoutParams = lp(0, WRAP, 1f) },
+        text("Carpetas", 14f, R.color.accent, bold = true)
+    ).apply {
+        background = pressable(box(R.color.ground, 10), 10); minimumHeight = dp(44); setPadding(dp(12), 0, dp(12), 0)
+        contentDescription = "Carpeta abierta: ${folderName(Store.openFolder)}"; isFocusable = true
+        setOnClickListener { showFolder() }
+    }
+
+    private fun showFolder() {
+        val here = Store.openFolder
+        open(
+            Mode.FOLDER,
+            row(text(folderName(here), 18f, bold = true).apply { maxLines = 2; layoutParams = lp(0, WRAP, 1f) }, iconButton(R.drawable.ic_cerrar, "Cerrar") { showIdle() }),
+            text(listOf(Store.mtOf(here).let { if (it.isBlank() || here == Store.ALL) "" else "MT $it" }, summary(map.items)).filter { it.isNotEmpty() }.joinToString(" · "), 14f, R.color.muted),
+            button("Guardar en carpeta", R.drawable.ic_guardar, primary = true) { saveInFolder() }.apply { layoutParams = lp(MATCH, WRAP, t = 10); visibility = if (here == Store.ALL) View.GONE else View.VISIBLE },
+            button("Crear nueva carpeta", R.drawable.ic_mas) { newFolder() }.apply { layoutParams = lp(MATCH, WRAP, t = 8) },
+            button("Abrir carpeta", R.drawable.ic_carpeta) { pickFolder() }.apply { layoutParams = lp(MATCH, WRAP, t = 8) }
+        )
+    }
+
+    private fun openFolder(f: String) {
+        Store.openFolder = f
+        refresh(); showIdle()
+        map.fit(map.items.flatMap { if (it.type == Type.CIRCLE) circlePoints(it.pts[0], it.radius, 8) else it.pts })
+    }
+
+    private fun askName(title: String, initial: String, mt: String, yes: String, onOk: (String, String) -> Unit) {
+        val name = AutoCompleteTextView(this).also {
+            input("Ej.: HT 5501", initial, into = it)
+            it.threshold = 1; it.setAdapter(ArrayAdapter(this, android.R.layout.simple_dropdown_item_1line, Store.folders))
+        }
+        val transformer = input("MT de este trabajo (opcional)", mt)
+        AlertDialog.Builder(this).setTitle(title).setNegativeButton("Cancelar", null)
+            .setView(column(name, transformer.apply { layoutParams = lp(MATCH, WRAP, t = 10) }).apply { setPadding(dp(20), dp(12), dp(20), 0) })
+            .setPositiveButton(yes) { _, _ ->
+                val f = cleanFolder(name.text.toString())
+                if (f.isEmpty() || f == Store.ALL) return@setPositiveButton toast("Escribe un nombre para la carpeta")
+                onOk(f, transformer.text.toString())
+            }.show()
+    }
+
+    private fun newFolder() = askName("Crear nueva carpeta", "", "", "Crear") { f, mt ->
+        val exists = f in Store.folders
+        if (mt.isNotBlank()) Store.setMt(f, mt)
+        openFolder(f)
+        toast(if (exists) "Esa carpeta ya existía: la abrí" else "Mapa limpio. Lo que tomes queda en «$f»")
+    }
+
+    /** Todo se guarda solo al tomarlo; esto le pone nombre al recorrido y deja empezar otro. */
+    private fun saveInFolder() {
+        val here = Store.openFolder
+        if (map.items.isEmpty()) return toast("Este recorrido todavía no tiene puntos")
+        askName("Guardar ${map.items.size} elementos en", here, Store.mtOf(here), "Guardar") { to, mt ->
+            fun done() {
+                if (to != here) { Store.moveFolder(here, to); Sync.schedule(this); syncNow() }
+                if (mt.isNotBlank() || to == here) Store.setMt(to, mt)
+                openFolder(to)
+                AlertDialog.Builder(this).setTitle("Guardado en «$to»").setMessage(summary(map.items) + "\n\nLo puedes consultar cuando quieras en Abrir carpeta.")
+                    .setPositiveButton("Empezar otro recorrido") { _, _ -> newFolder() }.setNegativeButton("Seguir en este", null).show()
+            }
+            val there = Store.items.count { it.isIn(to) }
+            if (to != here && there > 0) confirm("«$to» ya tiene $there elementos", "Los de este recorrido se van a juntar con esos.", "Juntar", ::done) else done()
+        }
+    }
+
+    private fun pickFolder() {
+        val list = Store.folders.map { f -> f to Store.items.filter { it.isIn(f) } }.sortedByDescending { (_, l) -> l.maxOf { it.updated } }
+        val loose = Store.items.filter { it.folder.isEmpty() }
+        val options = (if (loose.isEmpty()) emptyList() else listOf("" to loose)) + list + if (list.isEmpty()) emptyList() else listOf(Store.ALL to Store.items.toList())
+        if (options.isEmpty()) return toast("Todavía no hay carpetas guardadas")
+        choose("Abrir carpeta", options.map { (f, l) -> "${folderName(f)}\n${summary(l)} · ${formatDate(l.maxOf { it.updated }).take(10)}" }) { openFolder(options[it].first) }
+    }
+
     private fun showIdle() {
         val status = gpsStatus()
         val center = text(centerText(), 14f, R.color.muted).apply { minHeight = dp(32); gravity = Gravity.CENTER_VERTICAL; setOnClickListener { copy(formatCoords(map.center, Store.format)) } }
         open(
-            Mode.IDLE, status, center,
+            Mode.IDLE, folderBar(), status, center,
             button("Tomar punto GPS preciso", R.drawable.ic_ubicar, primary = true) { captureNew() }.apply { layoutParams = lp(MATCH, 54, t = 6) },
             row(
                 button("En la mira", R.drawable.ic_mira) { edit(newItem(Type.POINT, listOf(map.center))) }.apply { contentDescription = "Marcar en la mira"; layoutParams = lp(0, WRAP, 1.3f, r = 6) },
@@ -424,6 +506,8 @@ class MainActivity : Activity(), LocationListener {
 
     private fun fullLine() {
         val folders = Store.items.filter { it.isSupport }.groupBy { it.folder }.filter { it.value.size > 1 }.toList().sortedByDescending { (_, l) -> l.maxOf { it.created } }
+        // La carpeta abierta va primero: es en la que se está trabajando.
+        if (Store.openFolder != Store.ALL && supports(Store.items, Store.openFolder).size > 1) return fullLine(Store.openFolder)
         when (folders.size) {
             0 -> toast("Primero guarda dos postes en la misma carpeta")
             1 -> fullLine(folders[0].first)
@@ -715,6 +799,7 @@ class MainActivity : Activity(), LocationListener {
 
     private fun focus(item: Item) {
         Store.hidden = Store.hidden - ancestors(item.folder).toSet()
+        if (!Store.isShown(item)) Store.openFolder = item.folder
         refresh()
         if (item.type == Type.POINT) map.jumpTo(item.pts[0], maxOf(map.zoom, 17.0)) else map.fit(item.pts, item.radius)
         showItem(item)
@@ -724,6 +809,7 @@ class MainActivity : Activity(), LocationListener {
         if (req == REQ_MAP_FILE) { data?.data?.takeIf { result == RESULT_OK }?.let(::addMapFile); return }
         if (req == REQ_EDIT) Recorder.forget(this)
         refresh(); syncNow()
+        data?.getStringExtra("folder")?.let { return openFolder(it) }
         val item = data?.getStringExtra("id")?.let { Store[it] }
         when {
             item != null -> { draftPts.clear(); focus(item); if (req == REQ_EDIT && item.isSupport) afterSupport(item) }

@@ -135,6 +135,28 @@ fun cleanFolder(s: String) = s.split('/').map { it.trim() }.filter { it.isNotEmp
 fun ancestors(folder: String): List<String> = folder.split('/').let { p -> p.indices.map { p.take(it + 1).joinToString("/") } }
 /** La carpeta "" (sin carpeta) solo contiene lo que está suelto. */
 fun Item.isIn(path: String) = folder == path || path.isNotEmpty() && folder.startsWith("$path/")
+/** "HT 5501_MT 12345_Juan Poveda": identifica el archivo sin abrirlo. Solo letras, números, espacio, punto y guiones. */
+fun exportName(folder: String, mt: String, inspector: String): String =
+    listOf(folder.replace("/", " - ").ifBlank { "GeoMarcas" }, if (mt.isBlank() || mt.trim().startsWith("MT", true)) mt else "MT $mt", inspector)
+        .map { it.replace(Regex("[^\\p{L}\\p{N} ._-]+"), " ").replace(Regex(" +"), " ").trim(' ', '.') }.filter { it.isNotEmpty() }.joinToString("_").take(120)
+
+/** La carpeta que contiene todo: "A" si hay cosas en A y en A/B; vacía si son de varias. */
+fun commonFolder(items: List<Item>): String =
+    items.map { ancestors(it.folder) }.reduceOrNull { a, b -> a.filter { it in b } }?.lastOrNull().orEmpty()
+
+/** Resumen de un recorrido: "3 postes · 2 con transformador · 216,7 m de línea". */
+fun summary(items: List<Item>): String {
+    val poles = items.count { it.isSupport }
+    val trafos = items.count { it.isSupport && (it.icon == "poste-transformador" || TRANSFORMER in splitOptions(it.fields[EQUIPMENT].orEmpty()) || "transformador" in it.icon) }
+    val others = items.count { it.type == Type.POINT } - poles
+    val lines = items.filter { it.type == Type.LINE && !it.isRoute }
+    return listOfNotNull(
+        if (poles == 1) "1 poste" else "$poles postes", trafos.takeIf { it > 0 }?.let { "$it con transformador" }, others.takeIf { it > 0 }?.let { if (it == 1) "1 punto más" else "$it puntos más" },
+        // La línea completa ya incluye los tramos: sumarlos contaría la red dos veces.
+        lines.takeIf { it.isNotEmpty() }?.let { l -> formatLength((l.firstOrNull { it.isFullLine }?.length) ?: l.sumOf { it.length }) + " de línea" }
+    ).joinToString(" · ")
+}
+
 fun Item.moved(from: String, to: String) = copy(folder = cleanFolder(to + "/" + folder.removePrefix(from)), updated = System.currentTimeMillis())
 
 // ---------- Campos propios ----------

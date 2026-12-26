@@ -284,7 +284,8 @@ class EditActivity : Activity() {
         if (c.type == Type.CIRCLE && c.radius <= 0) return toast("El radio debe ser mayor que cero")
         val done = c.copy(updated = System.currentTimeMillis())
         Store.save(listOf(done))
-        Store.lastFolder = done.folder
+        // Si se guardó en otra carpeta, se sigue trabajando en esa.
+        if (Store.openFolder != Store.ALL && !done.isIn(Store.openFolder)) Store.openFolder = done.folder else Store.lastFolder = done.folder
         if (done.type == Type.LINE) Store.lastLineColor = hex(done.color) else Store.lastColor = hex(done.color)
         // El transformador no se hereda: el siguiente poste saldría marcado con uno que no tiene.
         if (done.type == Type.POINT) Store.lastIcon = if (done.icon == "poste-transformador") poleIcon else done.icon

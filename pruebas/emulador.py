@@ -159,6 +159,13 @@ pick('Fases de la línea', '1 fase'); pick('Material del conductor', 'AAAC'); pi
 swipe(400, 900, 700, 750); tap('Marcar en la mira'); write('Ej.: Poste 14', 'Poste 16'); tap('Guardar', exact=True); need('Medir desde aquí'); tap('Cerrar', exact=True)
 tap('Lista de puntos'); tap('Línea completa'); need('De Poste 14 a Poste 16 · 2 tramos'); time.sleep(3); shot('07i-linea-completa'); tap('Cerrar', exact=True)
 
+# Carpetas: guardar el recorrido, empezar otro con el mapa limpio y volver a abrir el primero
+tap('Carpeta abierta'); need('Crear nueva carpeta'); shot('07j-carpetas')
+tap('Guardar en carpeta'); shot('07k-guardar'); tap('Guardar', exact=True); need('Guardado en'); shot('07l-guardado')
+tap('Empezar otro recorrido'); write('Ej.: HT 5501', 'HT 7001'); write('MT de este trabajo', '7788'); tap('Crear', exact=True); need('HT 7001 · 0'); time.sleep(2); shot('07m-mapa-limpio')
+tap('Marcar en la mira'); write('Ej.: Poste 14', 'Poste A'); need('HT 7001'); tap('Guardar', exact=True); need('Medir desde aquí'); tap('Cerrar', exact=True); need('HT 7001 · 1')
+tap('Carpeta abierta'); need('MT 7788 · 1 poste'); tap('Abrir carpeta', exact=True); need('Todas las carpetas'); shot('07n-abrir'); tap('Zona Norte / Postes'); need('Zona Norte / Postes · 5'); time.sleep(3); shot('07o-recorrido-abierto')
+
 # Satélite
 tap('Cambiar mapa'); shot('08-mapas'); tap('Satélite con nombres'); time.sleep(12); shot('09-satelite')
 
@@ -185,9 +192,12 @@ tap('Ordenar y más opciones'); tap('Buscar duplicados'); shot('18-duplicados');
 tap('Borrar elegidos'); tap('Borrar 1', exact=True); time.sleep(1.5); shot('19b-borrado')
 if sum(n.get('text') == 'Poste 14' for n in nodes()) != 1: raise SystemExit('Debía quedar un solo Poste 14')
 for kind, ext in (('KMZ con fotos', 'kmz'), ('KML (Google', 'kml'), ('CSV para Excel', 'csv')):
-    tap('Exportar', exact=True); tap(kind); need('Guardar en el celular'); shot('20-exportar-' + ext)
-    name = sh(f'run-as {PKG} ls cache/export').split()[0]
-    data = adb('exec-out', 'run-as', PKG, 'cat', f'cache/export/{name}', binary=True)
+    tap('Exportar', exact=True); tap(kind); need('Datos para el nombre')
+    if ext == 'kmz': write('Ej.: 12345', '4321'); write('Ej.: Juan Poveda', 'Pedro Ruiz'); shot('20-datos-archivo')
+    tap('Continuar', exact=True); need('Guardar en el celular'); shot('20-exportar-' + ext)
+    name = sh(f'run-as {PKG} ls cache/export').strip(); print('Archivo:', name)
+    if 'Pedro Ruiz' not in name: raise SystemExit('Falta el inspector en el nombre del archivo')
+    data = adb('exec-out', 'run-as', PKG, 'cat', f"'cache/export/{name}'", binary=True)
     open(f'capturas/{name}', 'wb').write(data)
     if ext == 'kmz':
         z = zipfile.ZipFile(io.BytesIO(data)); print('KMZ:', z.namelist()); assert z.testzip() is None and z.namelist()[0] == 'doc.kml' and any(n.startswith('files/pin_') for n in z.namelist())

@@ -147,8 +147,8 @@ private fun balloon(it: Item, photos: Boolean) = buildString {
 }
 
 /** [kmz]: los pines y las fotos van dentro del archivo, en files/. */
-fun toKml(items: List<Item>, kmz: Boolean = false): String = buildString {
-    append("<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<kml xmlns=\"http://www.opengis.net/kml/2.2\">\n<Document><name>GeoMarcas</name>\n")
+fun toKml(items: List<Item>, kmz: Boolean = false, title: String = "GeoMarcas"): String = buildString {
+    append("<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<kml xmlns=\"http://www.opengis.net/kml/2.2\">\n<Document><name>").append(xml(title)).append("</name>\n")
     fun folder(path: String, inside: List<Item>) {
         inside.filter { it.folder == path }.forEach { placemark(it, kmz) }
         val prefix = if (path.isEmpty()) "" else "$path/"
@@ -193,11 +193,11 @@ private fun StringBuilder.placemark(it: Item, kmz: Boolean) {
 }
 
 /** KMZ para Google Earth. [pin] dibuja el pin en PNG y [photo] abre una foto, o null si ya no existe. */
-fun writeKmz(out: OutputStream, items: List<Item>, pin: (Item) -> ByteArray, photo: (String) -> InputStream?) {
+fun writeKmz(out: OutputStream, items: List<Item>, title: String = "GeoMarcas", pin: (Item) -> ByteArray, photo: (String) -> InputStream?) {
     ZipOutputStream(out).use { z ->
         fun entry(name: String, write: () -> Unit) { z.putNextEntry(ZipEntry(name)); write(); z.closeEntry() }
         // Google Earth abre el primer .kml que encuentre.
-        entry("doc.kml") { z.write(toKml(items, kmz = true).toByteArray()) }
+        entry("doc.kml") { z.write(toKml(items, kmz = true, title).toByteArray()) }
         items.filter { it.type == Type.POINT }.distinctBy(::pinFile).forEach { i -> entry(pinFile(i)) { z.write(pin(i)) } }
         items.flatMap { it.photos }.distinct().forEach { name -> photo(name)?.use { input -> entry("files/$name") { input.copyTo(z) } } }
     }

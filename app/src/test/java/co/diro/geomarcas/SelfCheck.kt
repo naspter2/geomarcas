@@ -82,7 +82,7 @@ fun main() {
         <Placemark><name>vacío</name></Placemark></Document></kml>""".toByteArray())
     check(g.items.size == 2 && g.skipped == 1 && g.items[0].folder == "A/B" && hex(g.items[0].color) == "#FF0000" && g.items[0].id != g.items[1].id) { g.items }
     // KMZ: pines y fotos adentro, y de vuelta en la app sin perder nada
-    val kmz = java.io.ByteArrayOutputStream().also { writeKmz(it, items, { byteArrayOf(1) }) { n -> n.byteInputStream() } }.toByteArray()
+    val kmz = java.io.ByteArrayOutputStream().also { writeKmz(it, items, pin = { byteArrayOf(1) }) { n -> n.byteInputStream() } }.toByteArray()
     val names = java.util.zip.ZipInputStream(kmz.inputStream()).use { z -> generateSequence { z.nextEntry }.map { it.name }.toList() }
     check(names == listOf("doc.kml", "files/pin_2457C5_sign-pole.png", "files/ab-1.jpg")) { names }
     fromKml(kmz).let { back -> same(back, "KMZ"); check(back.items.single { it.id == "a" }.photos == listOf("ab-1.jpg")) }
@@ -140,6 +140,10 @@ fun main() {
     near(distance(middle(grown.pts), off(45.0, 0.0)), 0.0, 0.05, "mitad")
     for (text in listOf(toKml(listOf(grown)), toKml(listOf(grown), kmz = true))) fromKml(text.toByteArray()).let { b -> check(b.items.single().copy(pts = grown.pts) == grown.copy(updated = grown.updated / 1000 * 1000)) { b.items } }
     fromCsv(toCsv(listOf(grown), true)).items.single().let { check(it.isFullLine && it.pts == grown.pts && it.fields == grown.fields) { it } }
+    check(summary(poles.filter { it.isIn("HT 1") } + grown + part) == "3 postes · 1 con transformador · 1 punto más · 90,0 m de línea") { summary(poles.filter { it.isIn("HT 1") } + grown + part) }
+    check(exportName("Valledupar/HT 5501", "12345", " Juan  Poveda ") == "Valledupar - HT 5501_MT 12345_Juan Poveda" && exportName("", "MT-9/8", "") == "GeoMarcas_MT-9 8") { exportName("", "MT-9/8", "") }
+    check(commonFolder(poles) == "" && commonFolder(poles.filter { it.isIn("HT 1") }) == "HT 1" && commonFolder(listOf(poles[3])) == "HT 1/Norte")
+    check("<Document><name>HT 1 · MT 5 &amp; 6</name>" in toKml(poles, title = "HT 1 · MT 5 & 6"))
     java.io.File("/tmp/linea.kml").takeIf { System.getenv("GUARDAR_KML") != null }?.writeText(toKml(listOf(grown), kmz = true))
     check(CONDUCTORS.keys == CALIBERS.keys && CALIBERS.values.flatten().none { ',' in it })
     val old = listOf(Field("NIC", FieldType.TEXT), Field(VOLTAGE, FieldType.CHOICE, listOf("13.2 kV"), listOf(POLES)))

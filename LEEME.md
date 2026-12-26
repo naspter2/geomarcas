@@ -43,6 +43,13 @@ En **Ajustes > Configurar otro celular > Compartir** se manda un mensaje por Wha
 
 No se envía la ubicación del inspector: solo los puntos que él guarda.
 
+## Carpetas: un recorrido por carpeta
+Arriba del panel se ve la carpeta abierta. Al tocarla:
+
+- **Guardar en carpeta:** le pone nombre al recorrido y ofrece empezar otro. Los puntos ya se guardan solos al tomarlos.
+- **Crear nueva carpeta:** deja el mapa limpio para un recorrido nuevo. Lo anterior no se borra.
+- **Abrir carpeta:** muestra un recorrido guardado, o todos juntos.
+
 ## Datos de cada punto
 El formulario muestra los campos según el icono: un poste pide altura y equipos; un transformador, MT, kVA y fases; un usuario, medidor y NIC.
 
@@ -60,6 +67,8 @@ Si no se distingue el material desde el piso, elige **Sin verificar**: es mejor 
 Dos postes con ±4 m cada uno dan una distancia con ±5,7 m. Sirve para estimar un vano, no para reemplazar el decámetro o el medidor láser.
 
 ## Exportar
+El archivo lleva en el nombre la carpeta, el MT y el inspector; la app los muestra antes de exportar para confirmarlos. El MT se guarda por carpeta: se escribe al crearla, al guardarla o en Ajustes.
+
 **Lista > Exportar** saca todo, lo filtrado, una carpeta o lo elegido con toque largo.
 
 - **KMZ**: Google Earth, con tus iconos y las fotos adentro.

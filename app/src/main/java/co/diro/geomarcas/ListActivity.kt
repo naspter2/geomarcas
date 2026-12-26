@@ -12,6 +12,7 @@ import android.location.LocationManager
 import android.net.Uri
 import android.os.Bundle
 import android.text.Editable
+import android.text.InputType
 import android.text.TextWatcher
 import android.view.View
 import android.view.ViewGroup
@@ -77,19 +78,19 @@ class ListActivity : Activity() {
             }
             setOnItemLongClickListener { _, _, i, _ -> when (val r = rows[i]) { is Item -> pick(r); is Folder -> folderMenu(r) }; true }
         }
-        normalBar = topBar("Mis puntos", iconButton(R.drawable.ic_opciones, "Ordenar y más opciones") { more() })
+        normalBar = topBar("Recorridos guardados", iconButton(R.drawable.ic_opciones, "Ordenar y más opciones") { more() })
         pickCount = text("", 17f, bold = true).apply { layoutParams = lp(0, WRAP, 1f, l = 4) }
         pickBar = row(
             iconButton(R.drawable.ic_cerrar, "Dejar de elegir") { picked.clear(); rebuild() }, pickCount,
             iconButton(R.drawable.ic_todos, "Elegir todos") { picked += shown().map { it.id }; rebuild() },
             iconButton(R.drawable.ic_carpeta, "Mover a otra carpeta") { relocate(copy = false) },
             iconButton(R.drawable.ic_copia, "Copiar a otra carpeta") { relocate(copy = true) },
-            iconButton(R.drawable.ic_exportar, "Exportar elegidos") { export(pickedItems(), "GeoMarcas") },
+            iconButton(R.drawable.ic_exportar, "Exportar elegidos") { export(pickedItems()) },
             iconButton(R.drawable.ic_borrar, "Borrar elegidos", R.color.bad) { remove(pickedItems(), "¿Borrar ${picked.size} elementos?") }
         ).apply { setPadding(dp(4), dp(4), dp(4), dp(4)) }
         setContentView(column(
             normalBar, pickBar,
-            row(button("Exportar", R.drawable.ic_exportar, primary = true) { export(if (picked.isEmpty()) shown() else pickedItems(), "GeoMarcas") }.apply { layoutParams = lp(0, WRAP, 1f, r = 8) },
+            row(button("Exportar", R.drawable.ic_exportar, primary = true) { export(if (picked.isEmpty()) shown() else pickedItems()) }.apply { layoutParams = lp(0, WRAP, 1f, r = 8) },
                 button("Importar", R.drawable.ic_importar) { pickFile() }.apply { layoutParams = lp(0, WRAP, 1f) }).apply { layoutParams = lp(MATCH, WRAP, l = 14, r = 14) },
             filter.apply { layoutParams = lp(MATCH, WRAP, l = 14, t = 8, r = 14, b = 8) },
             empty, list
@@ -232,31 +233,57 @@ class ListActivity : Activity() {
             }.setNegativeButton("Cancelar", null).show()
     }
 
-    private fun folderMenu(f: Folder) = choose(label(f), listOf("Exportar esta carpeta", "Cambiar nombre o mover", "Borrar carpeta y lo que tiene adentro")) {
+    private fun folderMenu(f: Folder) = choose(label(f), listOf("Abrir en el mapa", "Exportar esta carpeta", "Cambiar nombre o mover", "Borrar carpeta y lo que tiene adentro")) {
         when (it) {
-            0 -> export(f.items, "GeoMarcas_${label(f)}")
-            1 -> askFolder("Cambiar nombre o mover", f.path, "Guardar") { to -> changed(f.items.map { i -> i.moved(f.path, to) }) }
+            0 -> { setResult(RESULT_OK, Intent().putExtra("folder", f.path)); finish() }
+            1 -> export(f.items)
+            2 -> askFolder("Cambiar nombre o mover", f.path, "Guardar") { to ->
+                Store.moveFolder(f.path, to)
+                if (Store.openFolder == f.path) Store.openFolder = to
+                Sync.schedule(this); picked.clear(); rebuild()
+            }
             else -> remove(f.items, "¿Borrar «${label(f)}» y sus ${f.items.size} elementos?")
         }
     }
 
     // ---------- Exportar e importar ----------
 
-    private fun export(items: List<Item>, name: String) {
+    private fun export(items: List<Item>) {
         if (items.isEmpty()) return toast("No hay puntos para exportar")
         choose("Exportar ${items.size} elementos", listOf("KMZ con fotos (Google Earth)", "KML (Google Earth, Maps, QGIS)", "CSV para Excel en español", "CSV estándar (Google Sheets, QGIS)")) { f ->
-            val stamp = SimpleDateFormat("yyyy-MM-dd_HHmm", Locale.US).format(Date())
-            val file = File(exportDir(this), name.replace(Regex("[^\\p{L}\\p{N}_-]+"), "_") + "_" + stamp + listOf(".kmz", ".kml", ".csv", ".csv")[f])
-            thread {
-                exportDir(this).listFiles()?.forEach { it.delete() }
-                when (f) {
-                    0 -> file.outputStream().use { out -> writeKmz(out, items, ::pinPng) { name -> File(photosDir(this), name).takeIf { it.exists() }?.inputStream() } }
-                    1 -> file.writeText(toKml(items))
-                    else -> file.writeText(toCsv(items, excel = f == 2))
-                }
-                val earth = if (f < 2) listOf("Abrir en Google Earth") else emptyList()
-                runOnUiThread { if (!isFinishing) choose(file.name, listOf("Enviar (WhatsApp, correo, Drive…)", "Guardar en el celular") + earth) { when (it) { 0 -> send(file); 1 -> saveAs(file); else -> openEarth(file) } } }
+            askOwner(items) { title -> write(items, f, title) }
+        }
+    }
+
+    /** Inspector y MT para el nombre del archivo, ya llenos con lo que se sabe del recorrido. */
+    private fun askOwner(items: List<Item>, onOk: (String) -> Unit) {
+        val folder = commonFolder(items)
+        // Quien exporta puede ser el supervisor: el inspector es el que más puntos tomó.
+        val author = items.map { it.author }.filter { it.isNotBlank() }.groupingBy { it }.eachCount().maxByOrNull { it.value }?.key ?: Store.user
+        val inspector = input("Ej.: Juan Poveda", author, InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_CAP_WORDS)
+        val mt = input("Ej.: 12345", Store.mtOf(folder))
+        AlertDialog.Builder(this).setTitle("Datos para el nombre del archivo")
+            .setView(column(labeled("Nombre del inspector", inspector), labeled("MT del trabajo", mt)).apply { setPadding(dp(20), 0, dp(20), 0) })
+            .setNegativeButton("Cancelar", null).setPositiveButton("Continuar") { _, _ ->
+                val m = mt.text.toString().trim()
+                if (folder.isNotEmpty() || items.all { it.folder.isEmpty() }) Store.setMt(folder, m)
+                if (Store.user.isBlank() && author.isBlank()) Store.user = inspector.text.toString().trim()
+                onOk(exportName(folder, m, inspector.text.toString()))
+            }.show()
+    }
+
+    private fun write(items: List<Item>, f: Int, title: String) {
+        val stamp = SimpleDateFormat("yyyy-MM-dd_HHmm", Locale.US).format(Date())
+        val file = File(exportDir(this), title + "_" + stamp + listOf(".kmz", ".kml", ".csv", ".csv")[f])
+        thread {
+            exportDir(this).listFiles()?.forEach { it.delete() }
+            when (f) {
+                0 -> file.outputStream().use { out -> writeKmz(out, items, title.replace("_", " · "), ::pinPng) { name -> File(photosDir(this), name).takeIf { it.exists() }?.inputStream() } }
+                1 -> file.writeText(toKml(items, title = title.replace("_", " · ")))
+                else -> file.writeText(toCsv(items, excel = f == 2))
             }
+            val earth = if (f < 2) listOf("Abrir en Google Earth") else emptyList()
+            runOnUiThread { if (!isFinishing) choose(file.name, listOf("Enviar (WhatsApp, correo, Drive…)", "Guardar en el celular") + earth) { when (it) { 0 -> send(file); 1 -> saveAs(file); else -> openEarth(file) } } }
         }
     }
 

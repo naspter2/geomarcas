@@ -177,6 +177,29 @@ object Store {
         get() = prefs.getStringSet("ocultas", null)?.toSet() ?: emptySet()
         set(v) = prefs.edit().putStringSet("ocultas", v).apply()
 
+    /** Carpeta que muestra el mapa y donde caen los puntos nuevos. Vacía: el recorrido que aún no tiene carpeta. */
+    var openFolder: String
+        get() = prefs.getString("carpeta_abierta", null) ?: lastFolder
+        set(v) { prefs.edit().putString("carpeta_abierta", v).apply(); if (v != ALL) lastFolder = v }
+    const val ALL = "*"
+    fun isShown(it: Item) = if (openFolder == ALL) !isHidden(it.folder) else it.isIn(openFolder)
+
+    /** El MT del trabajo de cada carpeta. Va por carpeta y no uno para toda la app: así un recorrido viejo no sale con el MT del último. */
+    private var mts by Pref("mt_por_carpeta", "{}")
+    fun mtOf(folder: String): String = JSONObject(mts).let { j -> ancestors(folder).asReversed().firstNotNullOfOrNull { f -> j.optString(f).takeIf { it.isNotBlank() } }.orEmpty() }
+    fun setMt(folder: String, mt: String) { mts = JSONObject(mts).put(folder, mt.trim()).toString() }
+
+    /** Pasa todo lo de una carpeta a otra. */
+    fun moveFolder(from: String, to: String) {
+        mtOf(from).let { if (it.isNotBlank() && mtOf(to).isBlank()) setMt(to, it) }
+        if (from.isEmpty()) setMt("", "") // el recorrido sin carpeta empieza de cero
+        val all = items.filter { it.isIn(from) }
+        // Dos líneas completas en la misma carpeta seguirían los mismos postes: se deja la que ya estaba.
+        val (extra, list) = all.partition { l -> l.isFullLine && items.any { it.isFullLine && it.folder == to && it.id != l.id } }
+        if (extra.isNotEmpty()) delete(extra)
+        save(list.map { it.moved(from, to) })
+    }
+
     /** Carpetas en las que ya se dijo que no a la línea completa. */
     var noLine: Set<String>
         get() = prefs.getStringSet("sin_linea", null)?.toSet() ?: emptySet()

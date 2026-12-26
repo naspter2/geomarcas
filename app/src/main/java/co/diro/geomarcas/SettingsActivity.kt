@@ -8,6 +8,7 @@ import android.content.Intent
 import android.os.Bundle
 import android.text.InputType
 import android.util.Base64
+import android.view.View
 import android.widget.EditText
 import android.widget.LinearLayout
 import android.widget.ScrollView
@@ -18,6 +19,7 @@ import kotlin.concurrent.thread
 
 class SettingsActivity : Activity() {
     private lateinit var user: EditText
+    private lateinit var mt: EditText
     private lateinit var fieldList: LinearLayout
     private lateinit var team: Switch
     private lateinit var url: EditText
@@ -28,6 +30,7 @@ class SettingsActivity : Activity() {
         super.onCreate(state)
         val plain = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS
         user = input("Ej.: Juan Poveda", Store.user, InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_CAP_WORDS)
+        mt = input("Ej.: 12345", Store.mtOf(Store.openFolder))
         fieldList = column()
         team = Switch(this).apply {
             text = "Ver los puntos de todo el equipo"; textSize = 16f; isChecked = Store.team; minimumHeight = dp(48)
@@ -52,7 +55,9 @@ class SettingsActivity : Activity() {
         fun head(s: String) = text(s, 17f, bold = true).apply { setPadding(0, dp(28), 0, 0) }
         val form = column(
             head("Tomar puntos"),
-            labeled("Tu nombre", user, "Queda anotado en cada punto que tomes."),
+            labeled("Nombre del inspector", user, "Queda anotado en cada punto y en el nombre de los archivos que exportes."),
+            labeled(if (Store.openFolder.isEmpty()) "MT del recorrido sin guardar" else "MT de la carpeta «${Store.openFolder}»", mt, "Va en el nombre del archivo al exportar. Cada carpeta tiene el suyo.")
+                .apply { visibility = if (Store.openFolder == Store.ALL) View.GONE else View.VISIBLE },
             labeled("Campos propios", column(fieldList, button("Agregar campo", R.drawable.ic_mas) { editField(null) },
                 button("Poner los campos de red eléctrica", R.drawable.ic_lista) { electricFields() }.apply { layoutParams = lp(MATCH, WRAP, t = 8) }), "Salen en el formulario, en el Google Sheet y en las exportaciones."),
             labeled("Lecturas para el punto preciso", readings, "Más lecturas quitan saltos, pero no bajan el error por debajo de lo que da el chip."),
@@ -139,6 +144,7 @@ class SettingsActivity : Activity() {
 
     private fun store() {
         Store.user = user.text.toString().trim()
+        if (Store.openFolder != Store.ALL && mt.text.toString().trim() != Store.mtOf(Store.openFolder)) Store.setMt(Store.openFolder, mt.text.toString())
         Store.key = key.text.toString().trim()
         val u = url.text.toString().trim()
         if (u != Store.url || team.isChecked && !Store.team) { Store.url = u; Store.restartSync() }
