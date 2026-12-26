@@ -1,5 +1,5 @@
 """Recorre la app en un Android emulado con GPS simulado, toma capturas y falla si algo se cierra o no aparece."""
-import io, json, os, re, subprocess, sys, threading, time, urllib.request, zipfile, xml.etree.ElementTree as ET
+import atexit, io, json, os, re, subprocess, sys, threading, time, urllib.request, zipfile, xml.etree.ElementTree as ET
 
 PKG = 'co.diro.geomarcas'
 os.makedirs('capturas', exist_ok=True)
@@ -107,7 +107,8 @@ def inspector(**punto):
     assert r['ok'], r
 
 
-subprocess.Popen(['node', os.path.join(os.path.dirname(os.path.abspath(__file__)), 'servidor.js')])
+server = subprocess.Popen(['node', os.path.join(os.path.dirname(os.path.abspath(__file__)), 'servidor.js')])
+atexit.register(server.kill)  # si queda abierto, GitHub espera hasta el límite de tiempo
 adb('wait-for-device')
 sh('settings put system screen_off_timeout 1800000')
 adb('install', '-r', '-g', sys.argv[1], check=True)
