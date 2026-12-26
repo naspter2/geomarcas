@@ -120,6 +120,7 @@ tap('Cerrar', exact=True)
 pos[0] += 4e-4; time.sleep(5)
 tap('Tomar punto GPS preciso'); need('Listo. Ya puedes', wait=90); tap('Usar este punto')
 write('Ej.: Poste 14', 'Poste 15'); tap('Guardar', exact=True); need('Medir desde aquí'); time.sleep(2); shot('07b-segundo')
+if find('Equipos en el poste', wait=0): raise SystemExit('El segundo poste heredó el transformador del primero')
 tap('Medir desde aquí'); need('Desde Poste 15')
 x, y = center(need('Mapa', exact=True)); d = 2.625
 px = 44.24 / (40075016.686 * 0.98337 / (256 * d * 0.6 * 2 ** 18))

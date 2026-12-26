@@ -262,7 +262,8 @@ class EditActivity : Activity() {
         val done = c.copy(updated = System.currentTimeMillis())
         Store.save(listOf(done))
         Store.lastFolder = done.folder; Store.lastColor = hex(done.color)
-        if (done.type == Type.POINT) Store.lastIcon = done.icon
+        // El transformador no se hereda: el siguiente poste saldría marcado con uno que no tiene.
+        if (done.type == Type.POINT) Store.lastIcon = if (done.icon == "poste-transformador") poleIcon else done.icon
         (original?.photos.orEmpty() - done.photos).forEach { File(photosDir(this), it).delete() }
         Sync.schedule(this)
         setResult(RESULT_OK, Intent().putExtra("id", done.id))

@@ -82,7 +82,7 @@ class SettingsActivity : Activity() {
             iconButton(R.drawable.ic_borrar, "Quitar campo ${f.name}", R.color.bad) {
                 confirm("¿Quitar «${f.name}»?", "Los puntos que ya lo tienen conservan el dato.", "Quitar") { Store.fields = Store.fields - f; drawFields() }
             }
-        ).apply { minimumHeight = dp(56) })
+        ).apply { minimumHeight = dp(56); setPadding(0, dp(6), 0, dp(6)) })
     }
 
     private fun electricFields() {
